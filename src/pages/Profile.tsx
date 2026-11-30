@@ -1,9 +1,9 @@
 import PageHeader from '../components/PageHeader'
 import StatusMessage from '../components/StatusMessage'
 import { Input } from '../components/FormControls'
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Camera, LogOut, User as UserIcon, StickyNote, Sun, Moon, Monitor } from 'lucide-react'
+import { Camera, LogOut, User as UserIcon, StickyNote, Sun, Moon, Monitor, X } from 'lucide-react'
 import { useThemeStore } from '../store/themeStore'
 import { useAuthStore } from '../store/authStore'
 import { updateProfile, uploadAvatar } from '../lib/profile'
@@ -25,8 +25,18 @@ export default function Profile() {
   const [loading, setLoading] = useState(false)
   const [avatarUploading, setAvatarUploading] = useState(false)
   const [cropperOpen, setCropperOpen] = useState(false)
+  const [showEnlargeModal, setShowEnlargeModal] = useState(false)
   const [selectedImgSrc, setSelectedImgSrc] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!showEnlargeModal) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowEnlargeModal(false)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [showEnlargeModal])
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -95,18 +105,45 @@ export default function Profile() {
       <PageHeader title={<> Profile </>} />
 
       <div className="flex items-center gap-3 mb-5">
-        <label
-          className="relative cursor-pointer group"
-          style={{ opacity: avatarUploading ? 0.6 : 1, pointerEvents: avatarUploading ? 'none' : 'auto' }}
-          title="Click to change profile picture"
-        >
-          <Avatar name={fullName || 'U'} size="lg" src={profile?.avatar_url || undefined} />
-          <span
-            className="absolute bottom-0 right-0 bg-primary text-white rounded-full p-0.5 flex items-center justify-center shadow-md group-hover:scale-110 transition-transform"
-            style={{ width: 22, height: 22 }}
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (profile?.avatar_url) {
+                setShowEnlargeModal(true)
+              } else {
+                fileInputRef.current?.click()
+              }
+            }}
+            className="relative group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-xl shrink-0 transition-transform active:scale-95 block"
+            style={{ opacity: avatarUploading ? 0.6 : 1 }}
+            title={profile?.avatar_url ? 'Click to view full photo' : 'Click to upload profile picture'}
+            aria-label={profile?.avatar_url ? 'View full profile photo' : 'Upload profile picture'}
+            disabled={avatarUploading}
           >
-            <Camera size={14} />
-          </span>
+            <Avatar name={fullName || 'U'} size="lg" src={profile?.avatar_url || undefined} />
+            {profile?.avatar_url && (
+              <span className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity rounded-xl flex items-center justify-center text-white text-[11px] font-medium backdrop-blur-[1px]">
+                View
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              fileInputRef.current?.click()
+            }}
+            className="absolute -bottom-1 -right-1 bg-primary text-white rounded-full p-1 flex items-center justify-center shadow-md hover:scale-110 active:scale-95 transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            style={{ width: 24, height: 24 }}
+            title="Change profile picture"
+            aria-label="Change profile picture"
+            disabled={avatarUploading}
+          >
+            <Camera size={13} />
+          </button>
+
           <input
             ref={fileInputRef}
             type="file"
@@ -115,13 +152,74 @@ export default function Profile() {
             onChange={handleAvatarFileSelect}
             disabled={avatarUploading}
           />
-        </label>
+        </div>
         <div>
           <p className="font-semibold">{profile?.full_name}</p>
           <p className="text-sm text-text-muted">{profile?.email}</p>
           <p className="text-sm text-text-muted">{profile?.phone}</p>
         </div>
       </div>
+
+      {/* Enlarged Photo Modal */}
+      {showEnlargeModal && profile?.avatar_url && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Your profile photo"
+          onClick={() => setShowEnlargeModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-sm w-full bg-[var(--color-bg)] rounded-2xl border border-[var(--color-border)] shadow-2xl overflow-hidden flex flex-col items-center p-4"
+          >
+            <div className="w-full flex items-center justify-between pb-3 border-b border-[var(--color-border)] mb-3">
+              <div className="min-w-0 pr-2">
+                <h3 className="font-bold text-base leading-tight truncate">{fullName || 'Your Profile'}</h3>
+                <p className="text-xs text-[var(--color-text-muted)]">Profile Picture</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEnlargeModal(false)}
+                className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-surface-muted)] transition-colors"
+                aria-label="Close"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="w-full aspect-square rounded-xl overflow-hidden bg-neutral-950 flex items-center justify-center border border-[var(--color-border)]">
+              <img
+                src={profile.avatar_url}
+                alt={fullName || 'Profile'}
+                className="w-full h-full object-cover rounded-xl select-none"
+              />
+            </div>
+
+            <div className="w-full mt-3.5 flex gap-2">
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => {
+                  setShowEnlargeModal(false)
+                  fileInputRef.current?.click()
+                }}
+                className="flex-1 text-xs py-2 flex items-center justify-center gap-1.5 font-semibold"
+              >
+                <Camera size={14} /> Change Photo
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setShowEnlargeModal(false)}
+                className="flex-1 text-xs py-2"
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ImageCropModal
         isOpen={cropperOpen}

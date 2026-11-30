@@ -1,38 +1,78 @@
-// Generates a sanitized UPI deep link for payment
-export function generateUpiLink(upiId: string, payeeName: string, amount: number, note?: string) {
-  // Sanitize name and note to plain alphanumeric to prevent UPI app parsing errors
-  const cleanName = (payeeName || 'Friend').replace(/[^a-zA-Z0-9 ]/g, '').trim() || 'Friend'
-  const cleanNote = (note || 'Payment').replace(/[^a-zA-Z0-9 ]/g, '').trim() || 'Payment'
+export type UpiAppId = 'gpay' | 'phonepe' | 'paytm'
 
-  const params = new URLSearchParams({
-    pa: upiId.trim(),
-    pn: cleanName,
-    am: Number(amount).toFixed(2),
-    cu: 'INR',
-    tn: cleanNote,
-  })
-
-  return `upi://pay?${params.toString()}`
+export interface UpiAppConfig {
+  id: UpiAppId
+  name: string
+  shortName: string
+  brandColor: string
+  textColor: string
+  bgLight: string
+  logoText: string
+  androidUrl: string
+  iosUrl: string
+  fallbackUrl: string
 }
 
-export function generateAppUpiLink(
-  app: 'gpay' | 'phonepe' | 'paytm' | 'generic',
-  upiId: string,
-  payeeName: string,
-  amount: number,
-  note?: string
-) {
-  const genericLink = generateUpiLink(upiId, payeeName, amount, note)
-  const query = genericLink.replace('upi://pay?', '')
+export const UPI_APPS: UpiAppConfig[] = [
+  {
+    id: 'gpay',
+    name: 'Google Pay',
+    shortName: 'GPay',
+    brandColor: '#EA4335',
+    textColor: '#EA4335',
+    bgLight: 'rgba(234, 67, 53, 0.1)',
+    logoText: 'G',
+    androidUrl: 'intent://#Intent;package=com.google.android.apps.nbu.paisa.user;end',
+    iosUrl: 'gpay://',
+    fallbackUrl: 'https://pay.google.com/',
+  },
+  {
+    id: 'phonepe',
+    name: 'PhonePe',
+    shortName: 'PhonePe',
+    brandColor: '#5f259f',
+    textColor: '#5f259f',
+    bgLight: 'rgba(95, 37, 159, 0.1)',
+    logoText: 'Pe',
+    androidUrl: 'intent://#Intent;package=com.phonepe.app;scheme=phonepe;end',
+    iosUrl: 'phonepe://',
+    fallbackUrl: 'https://www.phonepe.com/',
+  },
+  {
+    id: 'paytm',
+    name: 'Paytm',
+    shortName: 'Paytm',
+    brandColor: '#00b9f5',
+    textColor: '#00b9f5',
+    bgLight: 'rgba(0, 185, 245, 0.1)',
+    logoText: '₹',
+    androidUrl: 'intent://#Intent;package=net.one97.paytm;scheme=paytmmp;end',
+    iosUrl: 'paytmmp://',
+    fallbackUrl: 'https://paytm.com/',
+  },
+]
 
-  switch (app) {
-    case 'gpay':
-      return `gpay://upi/pay?${query}`
-    case 'phonepe':
-      return `phonepe://pay?${query}`
-    case 'paytm':
-      return `paytmmp://pay?${query}`
-    default:
-      return genericLink
-  }
+/**
+ * Direct launch of a specific UPI application.
+ */
+export function openUpiApp(appId: UpiAppId): void {
+  const isAndroid = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent)
+  const isIOS = typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent)
+  const app = UPI_APPS.find((a) => a.id === appId)
+  if (!app) return
+
+  const targetUrl = isAndroid ? app.androidUrl : isIOS ? app.iosUrl : app.fallbackUrl
+  window.location.href = targetUrl
+}
+
+/**
+ * Opens the mobile device's native UPI app picker (e.g. FamPay, BHIM, CRED, etc.).
+ * Includes payee address and name if available, omitting amount to avoid bank risk warnings.
+ */
+export function openNativeUpiPicker(upiId?: string | null, payeeName?: string | null): void {
+  const base = 'upi://pay'
+  const query = upiId
+    ? `?pa=${encodeURIComponent(upiId.trim())}&pn=${encodeURIComponent((payeeName || 'Friend').trim())}`
+    : ''
+  window.location.href = `${base}${query}`
 }
