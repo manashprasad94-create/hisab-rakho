@@ -4,7 +4,7 @@ import PageHeader from '../components/PageHeader'
 import { Input } from '../components/FormControls'
 import { useCallback, useEffect, useState } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Plus, Receipt, CheckCircle2, Pencil } from 'lucide-react'
+import { ArrowLeft, Plus, Receipt, CheckCircle2, Pencil, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuthStore } from '../store/authStore'
 import {
@@ -34,6 +34,7 @@ export default function FriendDetail() {
   const targetId = searchParams.get('transaction')
   const [linkedTransaction, setLinkedTransaction] = useState<any>(null)
   const [friend, setFriend] = useState<any>(null)
+  const [showFullImage, setShowFullImage] = useState(false)
   const [transactions, setTransactions] = useState<any[]>([])
   const [pendingByTxn, setPendingByTxn] = useState<Record<string, any[]>>({})
   const [loading, setLoading] = useState(true)
@@ -92,6 +93,15 @@ export default function FriendDetail() {
       document.getElementById(`transaction-${targetId}`)?.scrollIntoView({ block: 'center' })
     }
   }, [loading, targetId, transactions, linkedTransaction])
+
+  useEffect(() => {
+    if (!showFullImage) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowFullImage(false)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [showFullImage])
 
   const loadMore = async () => {
     if (!friendId || loadingMore) return
@@ -255,7 +265,22 @@ export default function FriendDetail() {
       </button>
 
       <div className="flex items-center gap-3 mb-4">
-        <Avatar name={friend.full_name} size="lg" src={friend.avatar_url || undefined} />
+        {friend.avatar_url ? (
+          <button
+            type="button"
+            onClick={() => setShowFullImage(true)}
+            className="relative group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] rounded-xl shrink-0 transition-transform active:scale-95"
+            title="Click to view full photo"
+            aria-label={`View ${friend.full_name}'s profile photo`}
+          >
+            <Avatar name={friend.full_name} size="lg" src={friend.avatar_url} />
+            <span className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity rounded-xl flex items-center justify-center text-white text-[11px] font-medium backdrop-blur-[1px]">
+              View
+            </span>
+          </button>
+        ) : (
+          <Avatar name={friend.full_name} size="lg" />
+        )}
         <div>
           <PageHeader title={<> {friend.full_name} </>} />
           <p className="text-sm text-text-muted">{friend.email}</p>
@@ -461,6 +486,55 @@ export default function FriendDetail() {
           transactionId={upiModalState.transactionId}
           onMarkPaid={handleMarkPaid}
         />
+      )}
+
+      {showFullImage && friend?.avatar_url && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${friend.full_name}'s profile photo`}
+          onClick={() => setShowFullImage(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-sm w-full bg-[var(--color-bg)] rounded-2xl border border-[var(--color-border)] shadow-2xl overflow-hidden flex flex-col items-center p-4"
+          >
+            <div className="w-full flex items-center justify-between pb-3 border-b border-[var(--color-border)] mb-3">
+              <div className="min-w-0 pr-2">
+                <h3 className="font-bold text-base leading-tight truncate">{friend.full_name}</h3>
+                <p className="text-xs text-[var(--color-text-muted)]">Profile Picture</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFullImage(false)}
+                className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-surface-muted)] transition-colors"
+                aria-label="Close"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="w-full aspect-square rounded-xl overflow-hidden bg-neutral-950 flex items-center justify-center border border-[var(--color-border)]">
+              <img
+                src={friend.avatar_url}
+                alt={friend.full_name}
+                className="w-full h-full object-cover rounded-xl select-none"
+              />
+            </div>
+
+            <div className="w-full mt-3">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setShowFullImage(false)}
+                className="w-full text-xs py-2"
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
