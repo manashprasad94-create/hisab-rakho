@@ -4,28 +4,37 @@ import PageHeader from '../components/PageHeader'
 import { Input } from '../components/FormControls'
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Plus, Wallet, Trash2, UtensilsCrossed, ShoppingBag, Plane, Film, GraduationCap, MoreHorizontal, Search, Download, ChevronLeft, ChevronRight, Pencil } from 'lucide-react'
+import {
+  Plus,
+  Wallet,
+  Trash2,
+  MoreHorizontal,
+  Search,
+  Download,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Pencil,
+  CalendarDays,
+  Check,
+} from 'lucide-react'
 import { listExpenses, deleteExpense, updateExpense, getCategorySummary } from '../lib/expenses'
 import Card from '../components/card'
 import Button from '../components/Button'
 import EmptyState from '../components/EmptyState'
+import ExpenseSummaryModal from '../components/ExpenseSummaryModal'
+import {
+  CATEGORY_ICONS,
+  formatOrdinalDate,
+  type ExpenseRecord,
+} from '../lib/expenseDisplay'
 import { exportToCsv } from '../lib/exportCsv'
 import { localDate } from '../lib/localDate'
 
-const CATEGORY_ICONS: Record<string, any> = {
-  food: UtensilsCrossed,
-  lunch: UtensilsCrossed,
-  shopping: ShoppingBag,
-  travel: Plane,
-  entertainment: Film,
-  dinner: UtensilsCrossed,
-  education: GraduationCap,
-  other: MoreHorizontal,
-}
-
 export default function Expenses() {
   const navigate = useNavigate()
-  const [expenses, setExpenses] = useState<any[]>([])
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>([])
   const [summary, setSummary] = useState<{ summary: Record<string, number>; total: number; count: number }>({
     summary: {},
     total: 0,
@@ -35,6 +44,9 @@ export default function Expenses() {
   const [error, setError] = useState('')
   const [filterQuery, setFilterQuery] = useState('')
   const [selectedMonth, setSelectedMonth] = useState(() => localDate(true))
+  const [expandedDates, setExpandedDates] = useState<Set<string>>(() => new Set())
+  const [editingDateKey, setEditingDateKey] = useState<string | null>(null)
+  const [summaryOpen, setSummaryOpen] = useState(false)
 
   const loadData = useCallback(async () => {
     setLoading(true)
@@ -67,37 +79,74 @@ export default function Expenses() {
       year -= 1
     }
     setSelectedMonth(`${year}-${String(month).padStart(2, '0')}`)
+    setExpandedDates(new Set())
+    setEditingDateKey(null)
+    setEditingId(null)
+    setConfirmDeleteId(null)
   }
 
-  const monthLabel = new Date(selectedMonth + '-01T12:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+  const toggleDate = (dateKey: string) => {
+    setExpandedDates((prev) => {
+      const next = new Set(prev)
+      if (next.has(dateKey)) {
+        next.delete(dateKey)
+        if (editingDateKey === dateKey) {
+          setEditingDateKey(null)
+          setEditingId(null)
+          setConfirmDeleteId(null)
+        }
+      } else {
+        next.add(dateKey)
+      }
+      return next
+    })
+  }
+
+  const toggleDateEditMode = (dateKey: string) => {
+    if (editingDateKey === dateKey) {
+      setEditingDateKey(null)
+      setEditingId(null)
+      setConfirmDeleteId(null)
+    } else {
+      setEditingDateKey(dateKey)
+      setEditingId(null)
+      setConfirmDeleteId(null)
+    }
+  }
+
+  const monthLabel = new Date(selectedMonth + '-01T12:00:00').toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+  })
 
   // Filter the expense list to the selected month too, so history matches the summary
   const monthFilteredExpenses = expenses.filter((e) => e.spent_on.startsWith(selectedMonth))
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
-    const filteredExpenses = monthFilteredExpenses.filter(
+  const filteredExpenses = monthFilteredExpenses.filter(
     (e) =>
       e.note?.toLowerCase().includes(filterQuery.toLowerCase()) ||
       e.category?.toLowerCase().includes(filterQuery.toLowerCase())
   )
 
-  const groupedByDate = filteredExpenses.reduce((groups: Record<string, any[]>, e) => {
-    const dateKey = new Date(`${e.spent_on}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+  const groupedByDate = filteredExpenses.reduce((groups: Record<string, ExpenseRecord[]>, e) => {
+    const dateKey = e.spent_on
     if (!groups[dateKey]) groups[dateKey] = []
     groups[dateKey].push(e)
     return groups
   }, {})
 
-    const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [editAmount, setEditAmount] = useState('')
   const [editNote, setEditNote] = useState('')
   const [editMode, setEditMode] = useState<'cash' | 'online'>('online')
 
-  const startEdit = (e: any) => {
+  const startEdit = (e: ExpenseRecord) => {
     setEditingId(e.id)
     setEditAmount(String(e.amount))
     setEditNote(e.note || '')
-    setEditMode(e.payment_mode || 'online')
+    setEditMode(e.payment_mode === 'cash' ? 'cash' : 'online')
+    setConfirmDeleteId(null)
   }
 
   const saveEdit = async (id: string) => {
@@ -113,15 +162,22 @@ export default function Expenses() {
 
   const handleDeleteClick = (id: string) => {
     if (confirmDeleteId === id) {
-      deleteExpense(id).then(loadData).catch((err) => {
-        setError(err instanceof Error ? err.message : 'Could not delete expense')
-      })
+      deleteExpense(id)
+        .then(() => {
+          setEditingId(null)
+          loadData()
+        })
+        .catch((err) => {
+          setError(err instanceof Error ? err.message : 'Could not delete expense')
+        })
       setConfirmDeleteId(null)
     } else {
       setConfirmDeleteId(id)
       setTimeout(() => setConfirmDeleteId((cur) => (cur === id ? null : cur)), 3000)
     }
   }
+
+  const isSearching = filterQuery.trim().length > 0
 
   return (
     <div className="app-page">
@@ -141,37 +197,16 @@ export default function Expenses() {
         <p className="text-xs opacity-70 mt-1">{summary.count} expenses</p>
       </div>
 
-      {Object.keys(summary.summary).length > 0 && (
-        <Card className="p-4 mb-4">
-          <h2 className="text-sm font-semibold text-text-muted mb-3">By Category</h2>
-          <div className="record-list">
-            {Object.entries(summary.summary)
-              .sort((a, b) => b[1] - a[1])
-              .map(([cat, amt]) => {
-                const Icon = CATEGORY_ICONS[cat] || MoreHorizontal
-                const pct = summary.total > 0 ? (amt / summary.total) * 100 : 0
-                return (
-                  <div key={cat}>
-                    <div className="flex justify-between items-center text-sm mb-1">
-                      <div className="flex items-center gap-2">
-                        <Icon size={14} className="text-primary" />
-                        <span className="capitalize">{cat}</span>
-                      </div>
-                      <span className="font-medium">₹{amt.toFixed(2)}</span>
-                    </div>
-                    <div className="h-1.5 bg-bg-soft rounded-full overflow-hidden">
-                      <div className="h-full bg-primary rounded-full" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                )
-              })}
-          </div>
-        </Card>
-      )}
-
       <div className="flex gap-2 mb-5">
         <Button onClick={() => navigate('/add-expense')} className="flex-1 flex items-center justify-center gap-2">
           <Plus size={18} /> Add Expense
+        </Button>
+        <Button
+          variant="secondary"
+          onClick={() => setSummaryOpen(true)}
+          className="flex items-center justify-center gap-2 px-4"
+        >
+          <CalendarDays size={18} /> Summary
         </Button>
         {expenses.length > 0 && (
           <Button
@@ -187,7 +222,9 @@ export default function Expenses() {
                 }))
               )
             }
-            aria-label="Export expenses" title="Export expenses" className="flex items-center justify-center gap-2 px-4"
+            aria-label="Export expenses"
+            title="Export expenses"
+            className="flex items-center justify-center gap-2 px-4"
           >
             <Download size={18} />
           </Button>
@@ -201,7 +238,8 @@ export default function Expenses() {
       {expenses.length > 3 && (
         <div className="relative mb-3">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
-          <Input aria-label="Search records"
+          <Input
+            aria-label="Search records"
             type="text"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
@@ -215,94 +253,236 @@ export default function Expenses() {
         <LoadingState />
       ) : filteredExpenses.length === 0 ? (
         <Card className="p-2">
-          <EmptyState icon={Wallet} title={filterQuery ? 'No matching expenses' : 'No expenses this month'} subtitle={filterQuery ? 'Try another search or clear the search field.' : 'Add an expense to start tracking spending for this month.'} />
+          <EmptyState
+            icon={Wallet}
+            title={filterQuery ? 'No matching expenses' : 'No expenses this month'}
+            subtitle={
+              filterQuery
+                ? 'Try another search or clear the search field.'
+                : 'Add an expense to start tracking spending for this month.'
+            }
+          />
         </Card>
       ) : (
-        <div className="space-y-4">
-          {Object.entries(groupedByDate).map(([dateLabel, items]) => (
-            <div key={dateLabel}>
-              <p className="text-xs font-semibold text-text-muted mb-2">
-                {dateLabel} · {items.length} spending{items.length > 1 ? 's' : ''}
-              </p>
-              <div className="space-y-2">
-                {items.map((e) => {
-                  const Icon = CATEGORY_ICONS[e.category] || MoreHorizontal
+        <div className="space-y-3">
+          {Object.entries(groupedByDate).map(([dateKey, items]) => {
+            const dayTotal = items.reduce((sum, item) => sum + Number(item.amount), 0)
+            const isExpanded = isSearching || expandedDates.has(dateKey)
+            const isDateEditing = editingDateKey === dateKey
+            const formattedDate = formatOrdinalDate(dateKey)
 
-                  if (editingId === e.id) {
-                    return (
-                      <Card key={e.id} className="p-3">
-                        <label htmlFor="expenses-field-12" className="block text-xs mb-1 text-text-muted font-medium">Amount</label>
-                        <Input id="expenses-field-12"
-                          type="number"
-                          value={editAmount}
-                          onChange={(ev) => setEditAmount(ev.target.value)}
-                          className="w-full mb-2 px-3 py-2 border border-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                        />
-                        <label htmlFor="expenses-field-13" className="block text-xs mb-1 text-text-muted font-medium">Reason / Details</label>
-                        <Input id="expenses-field-13"
-                          type="text"
-                          value={editNote}
-                          onChange={(ev) => setEditNote(ev.target.value)}
-                          className="w-full mb-2 px-3 py-2 border border-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                        />
-                        <div className="flex gap-2 mb-3">
-                          <button aria-pressed={editMode === 'cash'}
-                            type="button"
-                            onClick={() => setEditMode('cash')}
-                            className={`flex-1 py-1.5 rounded-lg text-xs font-medium border ${editMode === 'cash' ? 'bg-primary text-white border-primary' : 'border-border text-text-muted'}`}
-                          >
-                            Cash
-                          </button>
-                          <button aria-pressed={editMode === 'online'}
-                            type="button"
-                            onClick={() => setEditMode('online')}
-                            className={`flex-1 py-1.5 rounded-lg text-xs font-medium border ${editMode === 'online' ? 'bg-primary text-white border-primary' : 'border-border text-text-muted'}`}
-                          >
-                            Online
-                          </button>
-                        </div>
-                        <div className="flex gap-2">
-                          <Button onClick={() => saveEdit(e.id)} className="text-xs py-1.5 px-3 flex-1">Save</Button>
-                          <Button variant="secondary" onClick={() => setEditingId(null)} className="text-xs py-1.5 px-3 flex-1">Cancel</Button>
-                        </div>
-                      </Card>
-                    )
-                  }
+            return (
+              <Card key={dateKey} className="overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => toggleDate(dateKey)}
+                  aria-expanded={isExpanded}
+                  className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--color-surface-muted)] transition-colors"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-text">{formattedDate}</p>
+                    <p className="text-xs text-text-muted mt-0.5">
+                      {items.length} expense{items.length > 1 ? 's' : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <p className="font-semibold text-sm text-text tabular-nums">
+                      ₹{dayTotal.toFixed(2)}
+                    </p>
+                    {isExpanded ? (
+                      <ChevronUp size={16} className="text-text-muted" />
+                    ) : (
+                      <ChevronDown size={16} className="text-text-muted" />
+                    )}
+                  </div>
+                </button>
 
-                  return (
-                    <Card key={e.id} className="p-3 flex justify-between items-center">
-                      <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
-                          <Icon size={16} className="text-primary" />
-                        </div>
-                        <div>
-                          <p className="record-title">{e.note || 'No reason'}</p>
-                          <p className="record-meta text-text-muted capitalize">
-                            {e.category} · {e.payment_mode || 'online'}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <p className="font-semibold text-sm">₹{Number(e.amount).toFixed(2)}</p>
-                        <button onClick={() => startEdit(e)} className="icon-button text-text-muted hover:text-primary transition" aria-label="Edit expense">
-                          <Pencil size={14} />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteClick(e.id)}
-                          aria-label={confirmDeleteId === e.id ? 'Confirm deleting expense' : 'Delete expense'}
-                          className={`icon-button transition ${confirmDeleteId === e.id ? 'text-owe font-medium text-xs px-2 py-1 bg-owe/10 rounded-lg' : 'text-text-muted hover:text-owe'}`}
-                        >
-                          {confirmDeleteId === e.id ? 'Confirm?' : <Trash2 size={15} />}
-                        </button>
-                      </div>
-                    </Card>
-                  )
-                })}
-              </div>
-            </div>
-          ))}
+                {isExpanded && (
+                  <div className="border-t border-border">
+                    <div className="px-4 py-2 bg-[var(--color-surface-muted)]/50 border-b border-border flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-text-muted">
+                        {isDateEditing ? 'Select an item to edit' : 'Details'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleDateEditMode(dateKey)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary px-2.5 py-1 rounded-lg hover:bg-[var(--color-surface-muted)] transition-colors"
+                      >
+                        {isDateEditing ? (
+                          <>
+                            <Check size={13} /> Done
+                          </>
+                        ) : (
+                          <>
+                            <Pencil size={13} /> Edit
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <ul className="divide-y divide-border m-0 p-0 list-none">
+                      {items.map((e) => {
+                        const Icon = CATEGORY_ICONS[e.category] || MoreHorizontal
+                        const isEditingThisItem = isDateEditing && editingId === e.id
+
+                        if (isEditingThisItem) {
+                          return (
+                            <li key={e.id} className="p-4 bg-[var(--color-bg-soft)]">
+                              <label
+                                htmlFor={`expense-amount-${e.id}`}
+                                className="block text-xs mb-1 text-text-muted font-medium"
+                              >
+                                Amount
+                              </label>
+                              <Input
+                                id={`expense-amount-${e.id}`}
+                                type="number"
+                                value={editAmount}
+                                onChange={(ev) => setEditAmount(ev.target.value)}
+                                className="w-full mb-2 px-3 py-2 border border-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                              />
+                              <label
+                                htmlFor={`expense-note-${e.id}`}
+                                className="block text-xs mb-1 text-text-muted font-medium"
+                              >
+                                Reason / Details
+                              </label>
+                              <Input
+                                id={`expense-note-${e.id}`}
+                                type="text"
+                                value={editNote}
+                                onChange={(ev) => setEditNote(ev.target.value)}
+                                className="w-full mb-2 px-3 py-2 border border-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                              />
+                              <div className="flex gap-2 mb-3">
+                                <button
+                                  aria-pressed={editMode === 'cash'}
+                                  type="button"
+                                  onClick={() => setEditMode('cash')}
+                                  className={`flex-1 py-1.5 rounded-lg text-xs font-medium border ${
+                                    editMode === 'cash'
+                                      ? 'bg-primary text-white border-primary'
+                                      : 'border-border text-text-muted'
+                                  }`}
+                                >
+                                  Cash
+                                </button>
+                                <button
+                                  aria-pressed={editMode === 'online'}
+                                  type="button"
+                                  onClick={() => setEditMode('online')}
+                                  className={`flex-1 py-1.5 rounded-lg text-xs font-medium border ${
+                                    editMode === 'online'
+                                      ? 'bg-primary text-white border-primary'
+                                      : 'border-border text-text-muted'
+                                  }`}
+                                >
+                                  Online
+                                </button>
+                              </div>
+                              <div className="flex gap-2">
+                                <Button onClick={() => saveEdit(e.id)} size="sm" className="flex-1">
+                                  Save
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => {
+                                    setEditingId(null)
+                                    setConfirmDeleteId(null)
+                                  }}
+                                  className="flex-1"
+                                >
+                                  Cancel
+                                </Button>
+                                <Button
+                                  variant="danger"
+                                  size="sm"
+                                  onClick={() => handleDeleteClick(e.id)}
+                                  aria-label={confirmDeleteId === e.id ? 'Confirm deleting expense' : 'Delete expense'}
+                                >
+                                  {confirmDeleteId === e.id ? 'Confirm?' : <Trash2 size={14} />}
+                                </Button>
+                              </div>
+                            </li>
+                          )
+                        }
+
+                        if (isDateEditing) {
+                          return (
+                            <li key={e.id}>
+                              <button
+                                type="button"
+                                onClick={() => startEdit(e)}
+                                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--color-surface-muted)] transition-colors"
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+                                    <Icon size={14} className="text-primary" />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-semibold text-text truncate">
+                                      {e.note || 'No reason'}
+                                    </p>
+                                    <p className="text-xs text-text-muted capitalize">
+                                      {e.category} · {e.payment_mode || 'online'}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <p className="font-semibold text-sm text-text tabular-nums">
+                                    ₹{Number(e.amount).toFixed(2)}
+                                  </p>
+                                  <Pencil size={14} className="text-primary" />
+                                </div>
+                              </button>
+                            </li>
+                          )
+                        }
+
+                        return (
+                          <li
+                            key={e.id}
+                            className="px-4 py-3 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+                                <Icon size={14} className="text-primary" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-text truncate">
+                                  {e.note || 'No reason'}
+                                </p>
+                                <p className="text-xs text-text-muted capitalize">
+                                  {e.category} · {e.payment_mode || 'online'}
+                                </p>
+                              </div>
+                            </div>
+                            <p className="font-semibold text-sm text-text tabular-nums shrink-0">
+                              ₹{Number(e.amount).toFixed(2)}
+                            </p>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </Card>
+            )
+          })}
         </div>
       )}
+
+      <ExpenseSummaryModal
+        isOpen={summaryOpen}
+        onClose={() => setSummaryOpen(false)}
+        selectedMonth={selectedMonth}
+        monthLabel={monthLabel}
+        onChangeMonth={changeMonth}
+        expenses={monthFilteredExpenses}
+        summary={summary}
+        loading={loading}
+      />
     </div>
   )
 }
