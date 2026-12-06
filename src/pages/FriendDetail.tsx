@@ -18,6 +18,7 @@ import {
   editPendingTransaction,
 } from '../lib/transactions'
 import UpiPaymentModal from '../components/UpiPaymentModal'
+import CalculatorButton from '../components/CalculatorButton'
 import Card from '../components/card'
 import Badge from '../components/Badge'
 import Button from '../components/Button'
@@ -264,27 +265,30 @@ export default function FriendDetail() {
         <ArrowLeft size={16} /> Back
       </button>
 
-      <div className="flex items-center gap-3 mb-4">
-        {friend.avatar_url ? (
-          <button
-            type="button"
-            onClick={() => setShowFullImage(true)}
-            className="relative group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] rounded-xl shrink-0 transition-transform active:scale-95"
-            title="Click to view full photo"
-            aria-label={`View ${friend.full_name}'s profile photo`}
-          >
-            <Avatar name={friend.full_name} size="lg" src={friend.avatar_url} />
-            <span className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity rounded-xl flex items-center justify-center text-white text-[11px] font-medium backdrop-blur-[1px]">
-              View
-            </span>
-          </button>
-        ) : (
-          <Avatar name={friend.full_name} size="lg" />
-        )}
-        <div>
-          <PageHeader title={<> {friend.full_name} </>} />
-          <p className="text-sm text-text-muted">{friend.email}</p>
+      <div className="flex items-start justify-between gap-3 mb-4">
+        <div className="flex items-center gap-3 min-w-0">
+          {friend.avatar_url ? (
+            <button
+              type="button"
+              onClick={() => setShowFullImage(true)}
+              className="relative group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] rounded-xl shrink-0 transition-transform active:scale-95"
+              title="Click to view full photo"
+              aria-label={`View ${friend.full_name}'s profile photo`}
+            >
+              <Avatar name={friend.full_name} size="lg" src={friend.avatar_url} />
+              <span className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity rounded-xl flex items-center justify-center text-white text-[11px] font-medium backdrop-blur-[1px]">
+                View
+              </span>
+            </button>
+          ) : (
+            <Avatar name={friend.full_name} size="lg" />
+          )}
+          <div className="min-w-0">
+            <PageHeader title={<> {friend.full_name} </>} />
+            <p className="text-sm text-text-muted truncate">{friend.email}</p>
+          </div>
         </div>
+        <CalculatorButton />
       </div>
 
       <div className={`balance-panel ${netBalance >= 0 ? 'balance-panel-receive' : 'balance-panel-pay'}`}>

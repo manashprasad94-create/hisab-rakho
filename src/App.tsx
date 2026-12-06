@@ -39,6 +39,8 @@ import Avatar from './components/Avatar'
 import { getUnreadCount } from './lib/updates'
 import { Bell } from 'lucide-react'
 import Updates from './pages/Updates'
+import CalculatorButton from './components/CalculatorButton'
+import CalculatorModal from './components/CalculatorModal'
 
 
 function RootRoute() {
@@ -164,10 +166,13 @@ function Dashboard() {
   return (
     <div className="app-page">
       <PageHeader title={<>Hello, {profile?.full_name?.split(' ')[0] || 'there'}</>} description="Your money, all in one place.">
-        <Link to="/updates" className="dashboard-notifications" aria-label={unreadCount ? 'Updates, ' + unreadCount + ' unread' : 'Updates'}>
-          <Bell size={21} aria-hidden="true" />
-          {unreadCount > 0 && <span className="notification-count">{unreadCount > 9 ? '9+' : unreadCount}</span>}
-        </Link>
+        <div className="flex items-center gap-2 shrink-0">
+          <CalculatorButton />
+          <Link to="/updates" className="dashboard-notifications" aria-label={unreadCount ? 'Updates, ' + unreadCount + ' unread' : 'Updates'}>
+            <Bell size={21} aria-hidden="true" />
+            {unreadCount > 0 && <span className="notification-count">{unreadCount > 9 ? '9+' : unreadCount}</span>}
+          </Link>
+        </div>
       </PageHeader>
       {dashboardError && <StatusMessage>{dashboardError}</StatusMessage>}
       <div className="dashboard-balances">
@@ -523,6 +528,7 @@ function App() {
 
       </Routes>
       </RouteFrame>
+      {user && <CalculatorModal />}
 
     </BrowserRouter>
   )

@@ -24,6 +24,7 @@ import Card from '../components/card'
 import Button from '../components/Button'
 import EmptyState from '../components/EmptyState'
 import ExpenseSummaryModal from '../components/ExpenseSummaryModal'
+import CalculatorButton from '../components/CalculatorButton'
 import {
   CATEGORY_ICONS,
   formatOrdinalDate,
@@ -198,7 +199,7 @@ export default function Expenses() {
       </div>
 
       <div className="flex gap-2 mb-5">
-        <Button onClick={() => navigate('/add-expense')} className="flex-1 flex items-center justify-center gap-2">
+        <Button onClick={() => navigate('/add-expense')} className="flex-1 min-w-[140px] flex items-center justify-center gap-2">
           <Plus size={18} /> Add Expense
         </Button>
         <Button
@@ -229,6 +230,7 @@ export default function Expenses() {
             <Download size={18} />
           </Button>
         )}
+        <CalculatorButton variant="toolbar" />
       </div>
 
       <h2 className="text-sm font-semibold text-text-muted mb-3">Expenses this month</h2>
