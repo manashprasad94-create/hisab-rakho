@@ -16,7 +16,7 @@ const destinations = [
 export default function AppNavigation() {
   const { user, profile } = useAuthStore()
   const { pathname } = useLocation()
-  if (!user || ['/', '/login', '/signup', '/forgot-password', '/reset-password'].includes(pathname)) return null
+  if (!user || ['/', '/login', '/signup', '/forgot-password', '/reset-password', '/admin'].includes(pathname)) return null
   return <nav className="app-navigation" aria-label="Main navigation">
     <Link to="/dashboard" className="navigation-brand"><span className="navigation-brand-icon"><IndianRupee size={21} aria-hidden="true" /></span>Hisab Kitab</Link>
     <p className="navigation-caption">Money, made simple.</p>

@@ -2,7 +2,7 @@ import AppNavigation from './components/AppNavigation'
 import PageHeader from './components/PageHeader'
 import StatusMessage from './components/StatusMessage'
 import LoadingState from './components/LoadingState'
-import { useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation, Link } from 'react-router-dom'
 import { getFriendBalanceTotals } from './lib/transactions'
 import { registerPushNotifications } from './lib/firebase'
@@ -41,6 +41,8 @@ import { Bell } from 'lucide-react'
 import Updates from './pages/Updates'
 import CalculatorButton from './components/CalculatorButton'
 import CalculatorModal from './components/CalculatorModal'
+
+const Admin = lazy(() => import('./pages/Admin'))
 
 
 function RootRoute() {
@@ -84,10 +86,17 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
    BOTTOM NAVIGATION
    ========================================================= */
 
+function GlobalCalculator() {
+  const { user } = useAuthStore()
+  const { pathname } = useLocation()
+  if (!user || pathname === '/admin') return null
+  return <CalculatorModal />
+}
+
 function RouteFrame({ children }: { children: React.ReactNode }) {
   const { user } = useAuthStore()
   const { pathname } = useLocation()
-  const publicRoute = ["/", "/login", "/signup", "/forgot-password", "/reset-password"].includes(pathname)
+  const publicRoute = ["/", "/login", "/signup", "/forgot-password", "/reset-password", "/admin"].includes(pathname)
   return <main id="main-content" tabIndex={-1} className={user && !publicRoute ? "app-workspace" : "public-workspace"}>{children}</main>
 }
 
@@ -526,9 +535,21 @@ function App() {
           }
         />
 
+        {/* =================================================
+            ADMIN CONSOLE (Password-gated via /admin)
+            ================================================= */}
+        <Route
+          path="/admin"
+          element={
+            <Suspense fallback={<div className="auth-page"><LoadingState label="Loading admin console" /></div>}>
+              <Admin />
+            </Suspense>
+          }
+        />
+
       </Routes>
       </RouteFrame>
-      {user && <CalculatorModal />}
+      <GlobalCalculator />
 
     </BrowserRouter>
   )
