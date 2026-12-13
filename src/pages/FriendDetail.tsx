@@ -1,22 +1,32 @@
+import './FriendDetail.css'
 import LoadingState from '../components/LoadingState'
 import StatusMessage from '../components/StatusMessage'
 import { Input } from '../components/FormControls'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  ArrowDownLeft,
   ArrowLeft,
+  ArrowDownLeft,
   ArrowUpRight,
   CheckCircle2,
+  ChevronDown,
+  EllipsisVertical,
   Pencil,
   Plus,
   Receipt,
+  Trash2,
+  UserMinus,
   X,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import {
+  deleteFriendChatHistory, getFriendChatMode, readArchivedChat,
+  type FriendChatAction, type FriendChatMode,
+} from '../lib/friends'
 import { useAuthStore } from '../store/authStore'
 import {
   listTransactionsWithFriend,
+  listFriendBalances,
   markAsPaid,
   confirmPayment,
   rejectPayment,
@@ -58,21 +68,54 @@ function formatShortDate(value: string | null | undefined): string {
 
 export default function FriendDetail() {
   const { friendId } = useParams<{ friendId: string }>()
+  const [params] = useSearchParams()
+  const archiveRequested = params.get('archive') === '1'
+  if (!friendId) return null
+  return <FriendChat key={`${friendId}:${archiveRequested}`} friendId={friendId} archiveRequested={archiveRequested} />
+}
+
+function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveRequested: boolean }) {
   const navigate = useNavigate()
   const { user } = useAuthStore()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const targetId = searchParams.get('transaction')
+  const [mode, setMode] = useState<FriendChatMode>('request')
+  const archived = mode === 'archive'
   const [linkedTransaction, setLinkedTransaction] = useState<any>(null)
   const [friend, setFriend] = useState<any>(null)
   const [showFullImage, setShowFullImage] = useState(false)
   const [transactions, setTransactions] = useState<any[]>([])
   const [pendingByTxn, setPendingByTxn] = useState<Record<string, any[]>>({})
   const [confirmedByTxn, setConfirmedByTxn] = useState<Record<string, any[]>>({})
+  const [openOnly, setOpenOnly] = useState(false)
+  const [balances, setBalances] = useState<Awaited<ReturnType<typeof listFriendBalances>>>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [hasMore, setHasMore] = useState(false)
   const [error, setError] = useState('')
   const [actionError, setActionError] = useState('')
+  const [chatAction, setChatAction] = useState<FriendChatAction | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+  const [clearNotice, setClearNotice] = useState('')
+  const confirmation = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    if (chatAction) confirmation.current?.showModal()
+  }, [chatAction])
+  // The settlement view starts expanded, the full timeline starts collapsed.
+  const [toggledIds, setToggledIds] = useState<Set<string>>(() =>
+    targetId ? new Set([targetId]) : new Set()
+  )
+
+  const toggleExpanded = (id: string) => {
+    setToggledIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   const bucketPaymentRecords = (records: any[]) => {
     const pendingMap: Record<string, any[]> = {}
@@ -93,20 +136,45 @@ export default function FriendDetail() {
     if (!friendId) return
     setError('')
     try {
-      const { data: friendProfile, error: profileError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', friendId)
-        .single()
-      if (profileError) throw profileError
-      setFriend(friendProfile)
+      const [chatMode, { data: friendProfile, error: profileError }] = await Promise.all([
+        archiveRequested ? 'archive' as const : getFriendChatMode(friendId),
+        supabase.from('profiles').select('*').eq('id', friendId).single(),
+      ])
+      if (profileError && chatMode !== 'archive') throw profileError
+      if (chatMode === 'removed') {
+        navigate('/friends', { replace: true })
+        return
+      }
+      setChatAction(action => chatMode === 'archive'
+        ? action === 'remove_archive' ? action : null
+        : chatMode === 'active' && action !== 'remove_archive' ? action : null)
+      setMode(chatMode)
+      setFriend(friendProfile ?? { id: friendId, full_name: 'Former friend' })
 
-      const txns = await listTransactionsWithFriend(friendId)
+      if (chatMode === 'archive') {
+        const history = await readArchivedChat(friendId)
+        const { pendingMap, confirmedMap } = bucketPaymentRecords(history.flatMap(t => t.payments))
+        setPendingByTxn(pendingMap)
+        setConfirmedByTxn(confirmedMap)
+        setTransactions(history)
+        setBalances([])
+        setHasMore(false)
+        setLinkedTransaction(null)
+        setOpenOnly(false)
+        setEditingId(null)
+        return
+      }
+
+      const [txns, totals] = await Promise.all([
+        listTransactionsWithFriend(friendId, 0, 50, openOnly),
+        listFriendBalances(),
+      ])
+      setBalances(totals.filter((row) => row.friend_id === friendId))
       setTransactions(txns)
       setHasMore(txns.length === 50)
 
       let target = null
-      if (targetId && /^[0-9a-f-]{36}$/i.test(targetId) && user && !txns.some((t) => t.id === targetId)) {
+      if (!openOnly && targetId && /^[0-9a-f-]{36}$/i.test(targetId) && user && !txns.some((t) => t.id === targetId)) {
         const { data, error: targetError } = await supabase
           .from('friend_transactions')
           .select('*')
@@ -117,7 +185,7 @@ export default function FriendDetail() {
         target = data
       }
       setLinkedTransaction(target)
-      if (targetId && !target && !txns.some((t) => t.id === targetId)) {
+      if (!openOnly && targetId && !target && !txns.some((t) => t.id === targetId)) {
         setActionError('The linked transaction is unavailable or has been removed.')
       }
       const visible = target ? [...txns, target] : txns
@@ -127,17 +195,17 @@ export default function FriendDetail() {
       setPendingByTxn(pendingMap)
       setConfirmedByTxn(confirmedMap)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load friend details')
+      setError(errorMessage(err, 'Could not load friend details'))
     } finally {
       setLoading(false)
     }
-  }, [friendId, targetId, user])
+  }, [friendId, targetId, user, openOnly, archiveRequested, navigate])
 
   useEffect(() => {
-    if (!loading && targetId) {
+    if (!loading && !openOnly && targetId) {
       document.getElementById(`transaction-${targetId}`)?.scrollIntoView({ block: 'center' })
     }
-  }, [loading, targetId, transactions, linkedTransaction])
+  }, [loading, targetId, transactions, linkedTransaction, openOnly])
 
   useEffect(() => {
     if (!showFullImage) return
@@ -152,7 +220,7 @@ export default function FriendDetail() {
     if (!friendId || loadingMore) return
     setLoadingMore(true)
     try {
-      const next = await listTransactionsWithFriend(friendId, transactions.length)
+      const next = await listTransactionsWithFriend(friendId, transactions.length, 50, openOnly)
       const ids = next.filter((t) => t.status !== 'pending_acceptance').map((t) => t.id)
       const records = await getTransactionPaymentRecords(ids)
       const { pendingMap, confirmedMap } = bucketPaymentRecords(records)
@@ -169,9 +237,13 @@ export default function FriendDetail() {
 
   useEffect(() => {
     loadData()
+    if (archiveRequested) return
+    const refresh = () => { void loadData() }
+    window.addEventListener('focus', refresh)
 
     const channel = supabase
       .channel(`friend-detail-${friendId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'friendships' }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'friend_transactions' }, () => {
         loadData()
       })
@@ -181,15 +253,21 @@ export default function FriendDetail() {
       .subscribe()
 
     return () => {
+      window.removeEventListener('focus', refresh)
       supabase.removeChannel(channel)
     }
-  }, [friendId, loadData])
+  }, [friendId, loadData, archiveRequested])
 
-  const netBalance = transactions.reduce((sum, t) => {
-    if (t.status === 'settled' || t.status === 'pending_acceptance') return sum
-    if (t.payer_id === user?.id) return sum + Number(t.remaining_amount)
-    return sum - Number(t.remaining_amount)
-  }, 0)
+  const netBalance = balances.reduce((sum, row) =>
+    sum + (row.direction === 'receive' ? 1 : -1) * Math.round(Number(row.amount) * 100), 0) / 100
+
+  const changeView = (onlyOpen: boolean) => {
+    setLoading(true)
+    setOpenOnly(onlyOpen)
+    setEditingId(null)
+    setActionError('')
+    setToggledIds(new Set(!onlyOpen && targetId ? [targetId] : []))
+  }
 
   const visibleTransactions = linkedTransaction && !transactions.some((t) => t.id === linkedTransaction.id)
     ? [...transactions, linkedTransaction] : transactions
@@ -295,10 +373,11 @@ export default function FriendDetail() {
     )
   }
 
-  if (!friend) {
+  if (error || !friend) {
     return (
       <div className="app-page">
         <StatusMessage>{error || 'Friend not found'}</StatusMessage>
+        {error && <Button onClick={() => { setLoading(true); void loadData() }}>Retry</Button>}
         <Button variant="secondary" onClick={() => navigate('/friends')}>Back to Friends</Button>
       </div>
     )
@@ -306,313 +385,374 @@ export default function FriendDetail() {
 
   const friendFirstName = friend.full_name?.trim().split(/\s+/)[0] || 'Friend'
 
+  const requestDeletion = (action: FriendChatAction) => {
+    if (!guardNotSuspended()) return
+    setDeleteError('')
+    setClearNotice('')
+    setChatAction(action)
+  }
+
+  const confirmDeletion = async () => {
+    if (!friendId || !chatAction || deleting) return
+    setDeleting(true)
+    try {
+      const count = await deleteFriendChatHistory(friendId, chatAction)
+      setChatAction(null)
+      if (chatAction !== 'clear_settled') {
+        navigate('/friends', { replace: true })
+        return
+      }
+      setActionError('')
+      setClearNotice(count ? `Cleared ${count} settled transaction${count === 1 ? '' : 's'}.` : 'No settled transactions to clear.')
+      if (targetId && (linkedTransaction || transactions.find(t => t.id === targetId))?.status === 'settled') {
+        const next = new URLSearchParams(searchParams)
+        next.delete('transaction')
+        setSearchParams(next, { replace: true })
+      } else {
+        await loadData()
+      }
+    } catch (err) {
+      setDeleteError(errorMessage(err, 'Could not update this chat. Please try again.'))
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   return (
-    <div className="app-page">
-      {error && <StatusMessage>{error}</StatusMessage>}
+    <div className="app-page friend-thread">
       {actionError && <StatusMessage>{actionError}</StatusMessage>}
+      {clearNotice && <StatusMessage tone="success">{clearNotice}</StatusMessage>}
 
-      <button onClick={() => navigate(-1)} className="flex items-center gap-1 text-text-muted mb-3 text-sm">
-        <ArrowLeft size={16} /> Back
-      </button>
-
-      {/* Top Friend Header + Compact Net Balance Pill */}
-      <Card className="p-4 mb-5">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-3 min-w-0">
-            {friend.avatar_url ? (
-              <button
-                type="button"
-                onClick={() => setShowFullImage(true)}
-                className="relative group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] rounded-xl shrink-0 transition-transform active:scale-95"
-                title="Click to view full photo"
-                aria-label={`View ${friend.full_name}'s profile photo`}
-              >
-                <Avatar name={friend.full_name} size="lg" src={friend.avatar_url} />
-                <span className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity rounded-xl flex items-center justify-center text-white text-[11px] font-medium backdrop-blur-[1px]">
-                  View
-                </span>
-              </button>
-            ) : (
-              <Avatar name={friend.full_name} size="lg" />
-            )}
-            <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-bold leading-tight truncate">{friend.full_name}</h1>
-              <p className="text-xs sm:text-sm text-text-muted truncate">{friend.email}</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 ml-auto">
-            <div
-              className={`px-3 py-1.5 rounded-full text-xs sm:text-sm font-bold tabular-nums ${
-                netBalance > 0
-                  ? 'bg-success-soft text-receive'
-                  : netBalance < 0
-                    ? 'bg-error-soft text-owe'
-                    : 'bg-surface-muted text-text-muted'
-              }`}
-            >
-              {netBalance > 0
-                ? `+ ₹${formatAmount(netBalance)} You get`
-                : netBalance < 0
-                  ? `- ₹${formatAmount(Math.abs(netBalance))} You pay`
-                  : 'All settled'}
-            </div>
-            <CalculatorButton />
-          </div>
+      <header className="thread-header">
+        <button className="icon-button" aria-label="Back to friends" onClick={() => navigate('/friends')}><ArrowLeft /></button>
+        {friend.avatar_url ? (
+          <button
+            type="button"
+            onClick={() => setShowFullImage(true)}
+            className="relative group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] rounded-xl shrink-0 transition-transform active:scale-95"
+            title="Click to view full photo"
+            aria-label={`View ${friend.full_name}'s profile photo`}
+          >
+            <Avatar name={friend.full_name} size="lg" src={friend.avatar_url} />
+            <span className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity rounded-xl flex items-center justify-center text-white text-[11px] font-medium backdrop-blur-[1px]">
+              View
+            </span>
+          </button>
+        ) : (
+          <Avatar name={friend.full_name} size="lg" />
+        )}
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold leading-tight truncate">{friend.full_name}</h1>
+          <p className="text-xs sm:text-sm text-text-muted truncate">{friend.email}</p>
         </div>
-      </Card>
+        <details className="thread-options"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') event.currentTarget.open = false
+          }}>
+          <summary className="icon-button" aria-label="Transaction options"><EllipsisVertical /></summary>
+          <div onClick={(event) => { event.currentTarget.closest('details')!.open = false }}>
+            <button onClick={() => {
+              setToggledIds(new Set(openOnly ? [] : visibleTransactions.map((t) => t.id)))
+            }}>Expand all</button>
+            <button onClick={() => {
+              setToggledIds(new Set(openOnly ? visibleTransactions.map((t) => t.id) : []))
+            }}>Collapse all</button>
+            {mode === 'active' && <>
+              <button className="border-t border-border" onClick={() => requestDeletion('clear_settled')}>
+                <Trash2 size={16} aria-hidden="true" /> Clear transactions
+              </button>
+              <button className="text-owe" onClick={() => requestDeletion('unfriend')}>
+                <UserMinus size={16} aria-hidden="true" /> Unfriend
+              </button>
+            </>}
+            {archived && (
+              <button className="border-t border-border text-owe" onClick={() => requestDeletion('remove_archive')}>
+                <Trash2 size={16} aria-hidden="true" /> Remove chat
+              </button>
+            )}
+          </div>
+        </details>
+      </header>
+
+      {chatAction && (
+        <dialog
+          ref={confirmation}
+          className="thread-confirm hk-card"
+          aria-labelledby="chat-confirm-title"
+          aria-describedby="chat-confirm-description"
+          onCancel={(event) => {
+            if (deleting) event.preventDefault()
+            else setChatAction(null)
+          }}
+        >
+          <h2 id="chat-confirm-title">
+            {chatAction === 'unfriend' ? `Unfriend ${friend.full_name}?`
+              : archived ? 'Remove archived chat?' : 'Clear settled transactions?'}
+          </h2>
+          <p id="chat-confirm-description" className="my-4 text-sm text-text-muted">
+            {chatAction === 'unfriend'
+              ? `Your entire chat will be permanently removed. ${friendFirstName} will keep a read-only copy until they remove it. Outstanding amounts will leave both dashboards. This does not mark them paid.`
+              : archived ? 'This permanently deletes your read-only copy of this chat, including unpaid transactions.'
+                : `This permanently removes settled transactions from your view only. Unpaid, partially paid, pending and disputed transactions stay in the chat.`}
+          </p>
+          {deleteError && <StatusMessage>{deleteError}</StatusMessage>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="secondary" disabled={deleting} onClick={() => setChatAction(null)}>Cancel</Button>
+            <Button variant="danger" loading={deleting} onClick={confirmDeletion}>
+              {chatAction === 'unfriend' ? 'Unfriend' : archived ? 'Remove chat' : 'Clear settled'}
+            </Button>
+          </div>
+        </dialog>
+      )}
+
+      {archived ? (
+        <StatusMessage tone="info">Archived chat · Read-only. You can remove this copy from the three-dot menu.</StatusMessage>
+      ) : (
+      <section className="hk-card dashboard-balance thread-balance" aria-label="Net balance">
+        <div className="min-w-0">
+          <p className="dashboard-balance-title">
+            {netBalance < 0 ? <ArrowUpRight size={18} className="text-owe" aria-hidden="true" />
+              : netBalance > 0 ? <ArrowDownLeft size={18} className="text-receive" aria-hidden="true" />
+              : <CheckCircle2 size={18} className="text-receive" aria-hidden="true" />}
+            {netBalance < 0 ? `You owe ${friendFirstName}` : netBalance > 0
+              ? `${friendFirstName} owes you` : balances.length ? 'Net balance' : 'All settled'}
+          </p>
+          <strong className={`balance-value block ${netBalance < 0 ? 'text-owe' : netBalance > 0 ? 'text-receive' : ''}`}>
+            &#8377;{formatAmount(Math.abs(netBalance))}
+          </strong>
+        </div>
+        {(openOnly || balances.length > 0) && (
+          <Button variant={!openOnly && netBalance < 0 ? 'primary' : 'secondary'} onClick={() => changeView(!openOnly)}>
+            {openOnly ? 'Show all' : netBalance < 0 ? 'Pay now' : 'View open'}
+          </Button>
+        )}
+      </section>
+      )}
+      {openOnly && <p className="mb-5 text-sm text-text-muted">Open expenses are settled individually. Each payment needs confirmation.</p>}
 
       {/* Conversational Split Timeline */}
       {visibleTransactions.length === 0 ? (
         <Card className="p-2 mb-6">
-          <EmptyState icon={Receipt} title="No transactions yet" subtitle="Add one to start tracking with this friend" />
+          <EmptyState icon={Receipt} title={openOnly ? 'No open expenses' : 'No transactions yet'} subtitle={openOnly ? 'Show all to see your history' : 'Add one to start tracking with this friend'} />
         </Card>
       ) : (
         <div className="space-y-6">
           {Object.entries(groupedByDate).map(([dateLabel, txnsOnDate]) => (
-            <section key={dateLabel} aria-label={dateLabel} className="space-y-3">
-              <div className="flex justify-center">
-                <span className="inline-flex items-center px-3 py-1 rounded-full bg-bg border border-border text-xs font-semibold text-text-muted">
-                  {dateLabel}
-                </span>
-              </div>
+            <section key={dateLabel} aria-label={dateLabel} className="space-y-5">
+              <div className="thread-date">{dateLabel}</div>
 
-              <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-2.5">
                 {txnsOnDate.map((t) => {
                   const iAmPayee = t.payee_id === user?.id
                   const iCreatedIt = t.created_by === user?.id
                   const pending = pendingByTxn[t.id] || []
                   const confirmed = confirmedByTxn[t.id] || []
                   const needsMyAcceptance = t.status === 'pending_acceptance' && !iCreatedIt
+                  const needsMyConfirmation = !iAmPayee && pending.length > 0
+                  const needsAction = !archived && (needsMyAcceptance || needsMyConfirmation)
                   const isSettled = t.status === 'settled'
                   const isDisputed = t.status === 'disputed'
                   const totalAmount = Number(t.amount || 0)
                   const remainingAmount = Number(t.remaining_amount || 0)
                   const paidAmount = Math.max(0, Number((totalAmount - remainingAmount).toFixed(2)))
-                  const senderName = iAmPayee ? 'You' : friendFirstName
-                  const receiverName = iAmPayee ? friendFirstName : 'You'
-                  const flowLabel = `${senderName} → ${receiverName}`
-                  const creatorLabel = iCreatedIt ? 'Added by You' : `Added by ${friendFirstName}`
+                  const paymentLabel = `Paid by ${iAmPayee ? 'you' : friendFirstName}`
+                  const metadata = [t.category, formatTime(t.created_at)].filter(Boolean).join(' · ')
+                  const creatorLabel = iCreatedIt ? 'Added by you' : `Added by ${friendFirstName}`
                   const lastConfirmedAt = confirmed[0]?.confirmed_at || confirmed[0]?.marked_paid_at || t.updated_at
+                  const isExpanded = (openOnly !== toggledIds.has(t.id)) || editingId === t.id
 
                   return (
                     <div
                       key={t.id}
                       id={`transaction-${t.id}`}
-                      className={`w-full max-w-[92%] sm:max-w-[78%] ${
-                        iCreatedIt ? 'ml-auto' : 'mr-auto'
-                      } ${t.id === targetId ? 'rounded-2xl ring-2 ring-primary scroll-mt-4' : ''}`}
+                      className={`thread-bubble ${iCreatedIt ? 'mine' : ''} ${t.id === targetId ? 'ring-2 ring-primary' : ''}`}
                     >
-                      <Card
-                        className={`p-4 space-y-2.5 ${
-                          iCreatedIt ? 'rounded-2xl rounded-br-md' : 'rounded-2xl rounded-bl-md'
-                        } ${
-                          needsMyAcceptance
-                            ? 'border-primary border-2 bg-bg'
-                            : isSettled
-                              ? 'bg-success-soft border-border'
-                              : 'bg-bg'
-                        }`}
-                      >
-                        {/* Direction Flow Header: explicitly shows From -> To & Creator */}
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-1.5 flex-wrap text-xs">
-                            <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold ${
-                                isSettled || !iAmPayee
-                                  ? 'bg-success-soft text-receive'
-                                  : 'bg-error-soft text-owe'
-                              }`}
-                            >
-                              {iAmPayee ? (
-                                <ArrowUpRight size={13} aria-hidden="true" />
-                              ) : (
-                                <ArrowDownLeft size={13} aria-hidden="true" />
-                              )}
-                              {flowLabel}
-                            </span>
-                            <span className="text-text-muted">· {creatorLabel}</span>
-                          </div>
-                          <span className="text-[11px] text-text-muted tabular-nums">
-                            {formatTime(t.created_at)}
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => toggleExpanded(t.id)}
+                          aria-expanded={isExpanded}
+                          className="thread-summary"
+                        >
+                          <span className="min-w-0">
+                            <span className={isExpanded ? 'block' : 'block truncate'}>{t.reason || 'No reason'}</span>
+                            <small className="block truncate">
+                              {needsAction && <span className="inline-block size-2 mr-1 rounded-full bg-accent" aria-label="Action needed" />}
+                              {creatorLabel}
+                            </small>
                           </span>
-                        </div>
-
-                        {/* Amount + Reason */}
-                        <div className="flex items-baseline justify-between gap-3 flex-wrap">
-                          <p
-                            className={`text-2xl font-bold tabular-nums tracking-tight ${
-                              isSettled ? 'text-receive' : iAmPayee ? 'text-owe' : 'text-receive'
-                            }`}
-                          >
-                            {isSettled ? (
-                              <span className="inline-flex items-center gap-1.5">
-                                ₹{formatAmount(totalAmount)}
-                                <CheckCircle2 size={18} aria-hidden="true" />
-                              </span>
-                            ) : (
-                              `₹${formatAmount(remainingAmount)}`
-                            )}
-                          </p>
-                          {t.category && (
-                            <span className="text-[11px] font-semibold uppercase tracking-wide text-text-muted bg-surface-muted px-2 py-0.5 rounded-md">
-                              {t.category}
+                          <span className="thread-amount">
+                            <span className={isSettled ? 'text-text' : iAmPayee ? 'text-owe' : 'text-receive'}>
+                              &#8377;{formatAmount(isSettled ? totalAmount : remainingAmount)}
                             </span>
-                          )}
-                        </div>
+                            {isSettled && !isExpanded && <small><CheckCircle2 size={16} /> Settled</small>}
+                            {isSettled && isExpanded && <span className="block text-[11px] font-medium text-text-muted">{metadata}</span>}
+                          </span>
+                          <ChevronDown size={19} aria-hidden="true"
+                            className={`text-text-muted transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                        </button>
 
-                        <p className="text-sm font-semibold text-text leading-snug">
-                          {t.reason || 'No reason'}
-                        </p>
-
-                        {/* Status & Receipt Line */}
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <Badge tone={isSettled ? 'success' : isDisputed ? 'error' : 'pending'}>
-                            {t.status === 'pending_acceptance'
-                              ? needsMyAcceptance
-                                ? 'Awaiting your response'
-                                : `Waiting for ${friendFirstName}`
-                              : isSettled
-                                ? `Settled · Paid by ${flowLabel}`
-                                : isDisputed
-                                  ? `Disputed · ${flowLabel}`
-                                  : t.status === 'partially_paid'
-                                    ? `Partially paid · ₹${formatAmount(paidAmount)} of ₹${formatAmount(totalAmount)} paid`
-                                    : `Pending · ${iAmPayee ? `You pay ${friendFirstName}` : `${friendFirstName} pays You`}`}
-                          </Badge>
-                        </div>
-
-                        {isSettled && (
-                          <p className="text-xs font-medium text-receive">
-                            Paid by {senderName} to {receiverName} · Confirmed {formatShortDate(lastConfirmedAt)}
+                        {/* Expanded Details & Updates */}
+                        {isExpanded && isSettled && (
+                          <p className="mt-2 flex items-center gap-1.5 border-t border-border/80 pt-2 text-xs font-medium text-receive">
+                            <CheckCircle2 size={14} aria-hidden="true" />
+                            <span className="shrink-0">Settled ·</span>
+                            <span className="truncate" title={paymentLabel}>{paymentLabel}</span>
+                            {lastConfirmedAt && <span className="shrink-0">· {formatShortDate(lastConfirmedAt)}</span>}
                           </p>
                         )}
-
-                        {!isSettled && confirmed.length > 0 && (
-                          <p className="text-xs text-text-muted">
-                            {confirmed.length} confirmed payment{confirmed.length === 1 ? '' : 's'} (₹{formatAmount(paidAmount)} received) · ₹{formatAmount(remainingAmount)} left
-                          </p>
-                        )}
-
-                        {/* Incoming request needing accept/reject */}
-                        {needsMyAcceptance && (
-                          <div className="pt-1 flex gap-2">
-                            <Button onClick={() => handleAcceptTxn(t.id)} className="text-xs py-2 px-3 flex-1">
-                              Accept
-                            </Button>
-                            <Button variant="danger" onClick={() => handleRejectTxn(t.id)} className="text-xs py-2 px-3 flex-1">
-                              Reject
-                            </Button>
-                          </div>
-                        )}
-
-                        {/* Outgoing request awaiting friend's acceptance */}
-                        {t.status === 'pending_acceptance' && iCreatedIt && editingId !== t.id && (
-                          <div className="pt-1 flex items-center justify-between gap-2 text-xs">
-                            <span className="text-text-muted">Waiting for {friendFirstName} to accept</span>
-                            <div className="flex items-center gap-3">
-                              <button onClick={() => startEdit(t)} className="text-primary font-semibold flex items-center gap-1 min-h-[36px]">
-                                <Pencil size={12} /> Edit
-                              </button>
-                              <button
-                                onClick={() => handleRemind(t.id)}
-                                disabled={remindedIds.has(t.id) || remindingIds.has(t.id)}
-                                className="text-primary font-semibold disabled:text-text-muted disabled:opacity-70 min-h-[36px]"
-                              >
-                                {remindingIds.has(t.id) ? 'Sending...' : remindedIds.has(t.id) ? 'Reminded ✓' : 'Remind'}
-                              </button>
+                        {isExpanded && !isSettled && (
+                          <div className="mt-2.5 pt-2.5 border-t border-border/80 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                              <Badge tone={isDisputed ? 'error' : 'pending'}>
+                                {archived ? `${iAmPayee ? 'You owed ' + friendFirstName : friendFirstName + ' owed you'} · ${t.status.replaceAll('_', ' ')}`
+                                  : t.status === 'pending_acceptance'
+                                  ? needsMyAcceptance
+                                    ? 'Awaiting your response'
+                                    : `Waiting for ${friendFirstName}`
+                                  : isDisputed
+                                    ? 'Disputed'
+                                    : t.status === 'partially_paid'
+                                      ? `Partially paid · ₹${formatAmount(paidAmount)} of ₹${formatAmount(totalAmount)} paid`
+                                      : iAmPayee
+                                        ? `You need to pay ${friendFirstName}`
+                                        : `${friendFirstName} needs to pay you`}
+                              </Badge>
+                              <span className="text-[11px] text-text-muted tabular-nums">
+                                {metadata}
+                              </span>
                             </div>
-                          </div>
-                        )}
 
-                        {/* Inline editor for pending_acceptance */}
-                        {t.status === 'pending_acceptance' && iCreatedIt && editingId === t.id && (
-                          <div className="mt-2 p-3 bg-bg-soft rounded-xl border border-border">
-                            <label htmlFor={`edit-amount-${t.id}`} className="block text-xs mb-1 text-text-muted font-medium">Amount</label>
-                            <Input
-                              id={`edit-amount-${t.id}`}
-                              type="number"
-                              value={editAmount}
-                              onChange={(e) => setEditAmount(e.target.value)}
-                              className="w-full mb-2"
-                            />
-                            <label htmlFor={`edit-reason-${t.id}`} className="block text-xs mb-1 text-text-muted font-medium">Reason</label>
-                            <Input
-                              id={`edit-reason-${t.id}`}
-                              type="text"
-                              value={editReason}
-                              onChange={(e) => setEditReason(e.target.value)}
-                              className="w-full mb-3"
-                            />
-                            <div className="flex gap-2">
-                              <Button onClick={() => saveEdit(t)} className="text-xs py-2 px-3 flex-1">Save</Button>
-                              <Button variant="secondary" onClick={() => setEditingId(null)} className="text-xs py-2 px-3 flex-1">Cancel</Button>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Active payment & confirmation actions */}
-                        {t.status !== 'settled' && t.status !== 'pending_acceptance' && (
-                          <div className="pt-1 flex gap-2 flex-wrap">
-                            {iAmPayee && pending.length === 0 && (
-                              <>
-                                {(friend.upi_id || friend.phone) && (
-                                  <Button
-                                    onClick={() => setUpiModalState({
-                                      isOpen: true,
-                                      amount: remainingAmount,
-                                      reason: t.reason || 'Payment',
-                                      transactionId: t.id,
-                                    })}
-                                    className="text-xs py-2 px-3 flex-1"
-                                  >
-                                    Pay via UPI
-                                  </Button>
-                                )}
-                                <Button
-                                  variant="secondary"
-                                  onClick={() => handleMarkPaid(t.id, remainingAmount)}
-                                  className="text-xs py-2 px-3 flex-1"
-                                >
-                                  I've Paid
-                                </Button>
-                              </>
+                            {confirmed.length > 0 && (
+                              <p className="text-xs text-text-muted">
+                                {confirmed.length} confirmed payment{confirmed.length === 1 ? '' : 's'} (₹{formatAmount(paidAmount)} received) · ₹{formatAmount(remainingAmount)} left
+                              </p>
                             )}
 
-                            {!iAmPayee &&
-                              pending.map((p) => (
-                                <div key={p.id} className="w-full rounded-xl bg-accent-soft/70 border border-border p-2.5 space-y-2 text-xs">
-                                  <p className="font-semibold text-text">
-                                    {friendFirstName} claims paid ₹{formatAmount(p.amount)} → You
-                                  </p>
-                                  <div className="flex gap-2">
-                                    <Button onClick={() => handleConfirm(p.id)} className="text-xs py-1.5 px-3 flex-1">
-                                      Confirm
-                                    </Button>
-                                    <Button variant="danger" onClick={() => handleReject(p.id)} className="text-xs py-1.5 px-3 flex-1">
-                                      Reject
-                                    </Button>
-                                  </div>
-                                </div>
-                              ))}
+                            {/* Incoming request needing accept/reject */}
+                            {!archived && needsMyAcceptance && (
+                              <div className="flex gap-2">
+                                <Button onClick={() => handleAcceptTxn(t.id)} className="text-xs py-2 px-3 flex-1">
+                                  Accept
+                                </Button>
+                                <Button variant="danger" onClick={() => handleRejectTxn(t.id)} className="text-xs py-2 px-3 flex-1">
+                                  Reject
+                                </Button>
+                              </div>
+                            )}
 
-                            {iAmPayee && pending.length > 0 && (
-                              <div className="flex items-center justify-between gap-2 w-full text-xs rounded-xl bg-accent-soft/70 border border-border px-3 py-2">
-                                <span className="text-text font-medium">
-                                  Sent ₹{formatAmount(pending[0]?.amount)} → {friendFirstName} · Waiting confirmation
-                                </span>
-                                <button
-                                  onClick={() => handleRemind(t.id)}
-                                  disabled={remindedIds.has(t.id) || remindingIds.has(t.id)}
-                                  className="text-primary font-semibold disabled:text-text-muted disabled:opacity-70 shrink-0"
-                                >
-                                  {remindingIds.has(t.id) ? 'Sending...' : remindedIds.has(t.id) ? 'Reminded ✓' : 'Remind'}
-                                </button>
+                            {/* Outgoing request awaiting friend's acceptance */}
+                            {!archived && t.status === 'pending_acceptance' && iCreatedIt && editingId !== t.id && (
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <span className="text-text-muted">Waiting for {friendFirstName} to accept</span>
+                                <div className="flex items-center gap-3">
+                                  <button onClick={() => startEdit(t)} className="text-primary font-semibold flex items-center gap-1">
+                                    <Pencil size={12} /> Edit
+                                  </button>
+                                  <button
+                                    onClick={() => handleRemind(t.id)}
+                                    disabled={remindedIds.has(t.id) || remindingIds.has(t.id)}
+                                    className="text-primary font-semibold disabled:text-text-muted disabled:opacity-70"
+                                  >
+                                    {remindingIds.has(t.id) ? 'Sending...' : remindedIds.has(t.id) ? 'Reminded ✓' : 'Remind'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Inline editor for pending_acceptance */}
+                            {!archived && t.status === 'pending_acceptance' && iCreatedIt && editingId === t.id && (
+                              <div className="p-3 bg-bg-soft rounded-xl border border-border">
+                                <label htmlFor={`edit-amount-${t.id}`} className="block text-xs mb-1 text-text-muted font-medium">Amount</label>
+                                <Input
+                                  id={`edit-amount-${t.id}`}
+                                  type="number"
+                                  value={editAmount}
+                                  onChange={(e) => setEditAmount(e.target.value)}
+                                  className="w-full mb-2"
+                                />
+                                <label htmlFor={`edit-reason-${t.id}`} className="block text-xs mb-1 text-text-muted font-medium">Reason</label>
+                                <Input
+                                  id={`edit-reason-${t.id}`}
+                                  type="text"
+                                  value={editReason}
+                                  onChange={(e) => setEditReason(e.target.value)}
+                                  className="w-full mb-3"
+                                />
+                                <div className="flex gap-2">
+                                  <Button onClick={() => saveEdit(t)} className="text-xs py-2 px-3 flex-1">Save</Button>
+                                  <Button variant="secondary" onClick={() => setEditingId(null)} className="text-xs py-2 px-3 flex-1">Cancel</Button>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Active payment & confirmation actions */}
+                            {!archived && t.status !== 'pending_acceptance' && (
+                              <div className="flex gap-2 flex-wrap">
+                                {iAmPayee && pending.length === 0 && (
+                                  <>
+                                    {(friend.upi_id || friend.phone) && (
+                                      <Button
+                                        onClick={() => setUpiModalState({
+                                          isOpen: true,
+                                          amount: remainingAmount,
+                                          reason: t.reason || 'Payment',
+                                          transactionId: t.id,
+                                        })}
+                                        className="text-xs py-2 px-3 flex-1"
+                                      >
+                                        Pay via UPI
+                                      </Button>
+                                    )}
+                                    <Button
+                                      variant="secondary"
+                                      onClick={() => handleMarkPaid(t.id, remainingAmount)}
+                                      className="text-xs py-2 px-3 flex-1"
+                                    >
+                                      I've Paid
+                                    </Button>
+                                  </>
+                                )}
+
+                                {!iAmPayee &&
+                                  pending.map((p) => (
+                                    <div key={p.id} className="w-full rounded-xl bg-accent-soft/70 border border-border p-2.5 space-y-2 text-xs">
+                                      <p className="font-semibold text-text">
+                                        {friendFirstName} paid ₹{formatAmount(p.amount)} — please confirm
+                                      </p>
+                                      <div className="flex gap-2">
+                                        <Button onClick={() => handleConfirm(p.id)} className="text-xs py-1.5 px-3 flex-1">
+                                          Confirm
+                                        </Button>
+                                        <Button variant="danger" onClick={() => handleReject(p.id)} className="text-xs py-1.5 px-3 flex-1">
+                                          Reject
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  ))}
+
+                                {iAmPayee && pending.length > 0 && (
+                                  <div className="flex items-center justify-between gap-2 w-full text-xs rounded-xl bg-accent-soft/70 border border-border px-3 py-2">
+                                    <span className="text-text font-medium">
+                                      Sent ₹{formatAmount(pending[0]?.amount)} · Waiting confirmation
+                                    </span>
+                                    <button
+                                      onClick={() => handleRemind(t.id)}
+                                      disabled={remindedIds.has(t.id) || remindingIds.has(t.id)}
+                                      className="text-primary font-semibold disabled:text-text-muted disabled:opacity-70 shrink-0"
+                                    >
+                                      {remindingIds.has(t.id) ? 'Sending...' : remindedIds.has(t.id) ? 'Reminded ✓' : 'Remind'}
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
                         )}
-                      </Card>
+                      </div>
                     </div>
                   )
                 })}
@@ -628,19 +768,14 @@ export default function FriendDetail() {
         </div>
       )}
 
-      {/* Sticky Bottom Add Transaction Bar */}
-      <div className="sticky bottom-[calc(76px+env(safe-area-inset-bottom))] min-[900px]:bottom-4 z-20 mt-6">
-        <div className="bg-bg/95 backdrop-blur-sm border border-border rounded-2xl p-2 shadow-md">
-          <Button
-            onClick={() => { if (guardNotSuspended()) navigate(`/add-transaction?friendId=${friendId}`) }}
-            className="w-full flex items-center justify-center gap-2"
-          >
-            <Plus size={18} aria-hidden="true" /> Add Transaction
-          </Button>
-        </div>
-      </div>
+      {!archived && <footer className="thread-actions">
+        <CalculatorButton />
+        <Button className="flex-1" onClick={() => { if (guardNotSuspended()) navigate(`/add-transaction?friendId=${friendId}`) }}>
+          <Plus size={18} aria-hidden="true" /> Add expense
+        </Button>
+      </footer>}
 
-      {friend && (
+      {!archived && friend && (
         <UpiPaymentModal
           isOpen={upiModalState.isOpen}
           onClose={() => setUpiModalState((prev) => ({ ...prev, isOpen: false }))}

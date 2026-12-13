@@ -12,6 +12,7 @@ import {
   acceptFriendRequest,
   rejectFriendRequest,
   listFriends,
+  listArchivedChats,
   listPendingRequests,
   listSentRequests,
   cancelFriendRequest,
@@ -22,10 +23,13 @@ import Button from '../components/Button'
 import Avatar from '../components/Avatar'
 import EmptyState from '../components/EmptyState'
 import { errorMessage } from '../lib/errorMessage'
+import { supabase } from '../lib/supabase'
+import ArchivedChats from '../components/ArchivedChats'
 
 export default function Friends() {
   const navigate = useNavigate()
   const [friends, setFriends] = useState<any[]>([])
+  const [archives, setArchives] = useState<Awaited<ReturnType<typeof listArchivedChats>>>([])
   const [pending, setPending] = useState<any[]>([])
   const [sent, setSent] = useState<any[]>([])
   const [searchEmail, setSearchEmail] = useState('')
@@ -50,7 +54,27 @@ export default function Friends() {
   }
 
   useEffect(() => {
-    loadData()
+    const refresh = () => {
+      void loadData()
+      listArchivedChats().then(setArchives).catch(err => {
+        setMessage(errorMessage(err, 'Could not load archived chats'))
+      })
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    // Unfriending moves the recipient's history before deleting the live entries.
+    // A single unfriend can emit many transaction deletes.
+    let timer: number | undefined
+    const channel = supabase.channel('friends-chat-list')
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'friend_transactions' }, () => {
+        window.clearTimeout(timer)
+        timer = window.setTimeout(refresh, 250)
+      }).subscribe()
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', refresh)
+      supabase.removeChannel(channel)
+    }
   }, [])
 
   const handleSearch = async () => {
@@ -122,6 +146,7 @@ export default function Friends() {
   return (
     <div className="app-page">
       <PageHeader title={<> Friends </> } />
+      <ArchivedChats chats={archives} />
 
       <Card className="p-4 mb-4">
         <div className="flex gap-2 mb-2">

@@ -34,7 +34,8 @@ import GroupFundHistory from './pages/GroupFundHistory'
 import FundMembers from './pages/FundMembers'
 import { PiggyBank } from 'lucide-react'
 import ShareTarget from './pages/ShareTarget'
-import { listFriends } from './lib/friends'
+import { listArchivedChats, listFriends } from './lib/friends'
+import ArchivedChats from './components/ArchivedChats'
 import Avatar from './components/Avatar'
 import { getUnreadCount } from './lib/updates'
 import { Bell } from 'lucide-react'
@@ -114,6 +115,7 @@ function Dashboard() {
   const [toReceive, setToReceive] = useState(0)
   const [toPay, setToPay] = useState(0)
   const [friends, setFriends] = useState<any[]>([])
+  const [archives, setArchives] = useState<Awaited<ReturnType<typeof listArchivedChats>>>([])
   const [unreadCount, setUnreadCount] = useState(0)
   const [loading, setLoading] = useState(true)
   const [dashboardError, setDashboardError] = useState('')
@@ -135,6 +137,7 @@ function Dashboard() {
       setFriends(f.slice(0, 5))
     }).catch((err) => setDashboardError(err instanceof Error ? err.message : 'Could not load friends'))
 
+    listArchivedChats().then(setArchives).catch(() => setDashboardError('Could not load archived chats.'))
     getUnreadCount().then(setUnreadCount)
   }, [user])
 
@@ -145,6 +148,7 @@ function Dashboard() {
 
   useEffect(() => {
     refreshDashboard()
+    window.addEventListener('focus', refreshDashboard)
 
     const channel = supabase
       .channel('dashboard-updates')
@@ -172,7 +176,10 @@ function Dashboard() {
       )
       .subscribe()
 
-    return () => { supabase.removeChannel(channel) }
+    return () => {
+      window.removeEventListener('focus', refreshDashboard)
+      supabase.removeChannel(channel)
+    }
   }, [user, refreshDashboard])
 
   return (
@@ -225,6 +232,7 @@ function Dashboard() {
           <ChevronRight size={18} className="text-text-muted" aria-hidden="true" />
         </Card>}
       </div>
+      <ArchivedChats chats={archives} />
       <div className="section-heading"><h2>Friends</h2><Link to="/friends">See all <ChevronRight size={16} aria-hidden="true" /></Link></div>
       {loading ? <LoadingState label="Loading friends" /> : friends.length === 0 ? (
         <Card><EmptyState icon={Wallet} title="No friends yet" subtitle="Add a friend to start tracking money together" /></Card>

@@ -179,11 +179,11 @@ export async function rejectTransaction(transactionId: string) {
 }
 
 // List all transactions involving current user, with friend profile joined
-export async function listTransactionsWithFriend(friendId: string, offset = 0, limit = 50) {
+export async function listTransactionsWithFriend(friendId: string, offset = 0, limit = 50, openOnly = false) {
   const userId = useAuthStore.getState().user?.id
   if (!userId) throw new Error('Not logged in')
 
-  const { data, error } = await supabase
+  const query = supabase
     .from('friend_transactions')
     .select('*')
     .or(
@@ -191,6 +191,8 @@ export async function listTransactionsWithFriend(friendId: string, offset = 0, l
     )
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1)
+  if (openOnly) query.in('status', ['pending', 'partially_paid'])
+  const { data, error } = await query
   if (error) throw error
   return data
 }

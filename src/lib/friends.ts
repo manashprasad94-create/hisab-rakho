@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import type { FriendTransaction, PaymentRecord, Profile } from '../types/database'
 import { useAuthStore } from '../store/authStore'
 import { assertAccountActive, throwWithSuspensionCheck } from './suspension'
 
@@ -53,7 +54,7 @@ export async function acceptFriendRequest(friendshipId: string) {
   if (error) throwWithSuspensionCheck(error)
 }
 
-// Reject/remove a friend request or friendship
+// Reject a pending friend request.
 export async function rejectFriendRequest(friendshipId: string) {
   assertAccountActive()
   const { error } = await supabase.rpc('remove_friendship', {
@@ -62,12 +63,45 @@ export async function rejectFriendRequest(friendshipId: string) {
   if (error) throwWithSuspensionCheck(error)
 }
 
-export async function removeFriendship(friendshipId: string) {
+export type FriendChatAction = 'clear_settled' | 'unfriend' | 'remove_archive'
+export type FriendChatMode = 'active' | 'request' | 'archive' | 'removed'
+
+export async function getFriendChatMode(friendId: string) {
+  const { data, error } = await supabase.rpc('friend_chat_mode', { p_friend_id: friendId })
+  if (error) throw error
+  return data as FriendChatMode
+}
+
+export async function listArchivedChats() {
+  const { data, error } = await supabase.from('friend_chat_archives')
+    .select('friend_id,friend:profiles!friend_chat_archives_friend_id_fkey(full_name,avatar_url)')
+  if (error) throw error
+  return (data ?? []).map(row => {
+    const profile = (Array.isArray(row.friend) ? row.friend[0] : row.friend) as
+      Pick<Profile, 'full_name' | 'avatar_url'> | null
+    return {
+      id: row.friend_id as string,
+      full_name: profile?.full_name || 'Former friend',
+      avatar_url: profile?.avatar_url,
+    }
+  })
+}
+
+export async function readArchivedChat(friendId: string) {
+  const { data, error } = await supabase.from('friend_chat_archives')
+    .select('history').eq('friend_id', friendId).single()
+  if (error) throw error
+  return data.history as Array<FriendTransaction & { payments: PaymentRecord[] }>
+}
+
+export async function deleteFriendChatHistory(friendId: string, action: FriendChatAction) {
   assertAccountActive()
-  const { error } = await supabase.rpc('remove_friendship', {
-    p_friendship_id: friendshipId,
+  const { data, error } = await supabase.rpc('delete_friend_chat_history', {
+    p_friend_id: friendId,
+    p_action: action,
   })
   if (error) throwWithSuspensionCheck(error)
+  return data as number
 }
 
 // List accepted friends, joined with their profile info
