@@ -295,3 +295,16 @@ export async function getPendingPaymentRecords(transactionIds: string[]) {
   if (error) throw error
   return data
 }
+
+// Get all active & confirmed payment records for transactions (excludes rejected)
+export async function getTransactionPaymentRecords(transactionIds: string[]) {
+  if (transactionIds.length === 0) return []
+  const { data, error } = await supabase
+    .from('payment_records')
+    .select('*')
+    .in('transaction_id', transactionIds)
+    .eq('rejected', false)
+    .order('marked_paid_at', { ascending: false })
+  if (error) throw error
+  return data
+}
