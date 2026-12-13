@@ -1,8 +1,6 @@
 import { FunctionsFetchError, FunctionsHttpError, FunctionsRelayError } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 
-const ADMIN_TOKEN_STORAGE_KEY = 'hk_admin_session_token'
-
 export type AdminStats = {
   totalUsers: number
   active7d: number
@@ -26,6 +24,8 @@ export type AdminUserSummary = {
   last_activity_at: string | null
   email_confirmed: boolean
   is_suspended: boolean
+  suspended_reason: string | null
+  suspended_at: string | null
   banned_until: string | null
   friend_tx_count: number
   disputed_count: number
@@ -104,6 +104,8 @@ export type AdminUserDetailResponse = {
     email_confirmed_at: string | null
     banned_until: string | null
     is_suspended: boolean
+    suspended_reason: string | null
+    suspended_at: string | null
   }
   balances: {
     to_receive: number
@@ -130,26 +132,6 @@ export type AdminUserDetailResponse = {
 }
 
 export class AdminAuthError extends Error {}
-
-export function getStoredAdminToken(): string | null {
-  try {
-    return sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY)
-  } catch {
-    return null
-  }
-}
-
-export function setStoredAdminToken(token: string | null) {
-  try {
-    if (token) {
-      sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token)
-    } else {
-      sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY)
-    }
-  } catch {
-    // Ignore storage unavailability
-  }
-}
 
 async function invokeAdmin<T>(body: Record<string, unknown>, token?: string | null): Promise<T> {
   const headers: Record<string, string> = {}
@@ -190,7 +172,6 @@ export async function loginAdmin(password: string): Promise<{ token: string; exp
     action: 'login',
     password,
   })
-  setStoredAdminToken(data.token)
   return { token: data.token, expiresAt: data.expiresAt }
 }
 

@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, PlusCircle } from 'lucide-react'
 import { depositToFundHolder, getHolderBalances, getMyRoleInFund, listFundMembers } from '../lib/groupFund'
+import { guardNotSuspended } from '../lib/suspension'
 import Card from '../components/card'
 import Button from '../components/Button'
 
@@ -67,6 +68,7 @@ export default function DepositFund() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!guardNotSuspended()) return
     if (!fundId || !holderId) return
     setError('')
     const value = Number(amount)

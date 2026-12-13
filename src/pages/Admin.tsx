@@ -40,10 +40,7 @@ import {
   adminUpdateProfile,
   fetchAdminOverview,
   fetchAdminUserDetail,
-  getStoredAdminToken,
   loginAdmin,
-  setStoredAdminToken,
-  verifyAdminSession,
 } from '../lib/admin'
 
 type AdminTab = 'users' | 'activity' | 'audit'
@@ -75,8 +72,7 @@ function txStatusTone(status: string): 'neutral' | 'success' | 'error' | 'pendin
 }
 
 export default function Admin() {
-  const [token, setToken] = useState<string | null>(() => getStoredAdminToken())
-  const [checkingSession, setCheckingSession] = useState<boolean>(() => Boolean(getStoredAdminToken()))
+  const [token, setToken] = useState<string | null>(null)
   const [expiresAt, setExpiresAt] = useState<string | null>(null)
 
   // Password gate state
@@ -121,7 +117,6 @@ export default function Admin() {
   const [resolvingTxId, setResolvingTxId] = useState<string | null>(null)
 
   const handleLock = useCallback((message = '') => {
-    setStoredAdminToken(null)
     setToken(null)
     setExpiresAt(null)
     setOverview(null)
@@ -180,35 +175,20 @@ export default function Admin() {
     [handleLock]
   )
 
-  // Verify stored token on mount
+  // Clear any legacy sessionStorage token so reloading /admin always asks for the password
   useEffect(() => {
-    if (!token) {
-      setCheckingSession(false)
-      return
+    try {
+      sessionStorage.removeItem('hk_admin_session_token')
+    } catch {
+      // Ignore storage unavailability
     }
-    let cancelled = false
-    verifyAdminSession(token)
-      .then((res) => {
-        if (cancelled) return
-        setExpiresAt(res.expiresAt)
-        setCheckingSession(false)
-        void loadOverview(token)
-      })
-      .catch(() => {
-        if (cancelled) return
-        setCheckingSession(false)
-        handleLock('Admin session expired. Enter password to unlock.')
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [token, handleLock, loadOverview])
+  }, [])
 
   useEffect(() => {
-    if (token && selectedUserId && !checkingSession) {
+    if (token && selectedUserId) {
       void loadUserDetail(token, selectedUserId)
     }
-  }, [token, selectedUserId, checkingSession, loadUserDetail])
+  }, [token, selectedUserId, loadUserDetail])
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -388,16 +368,6 @@ export default function Admin() {
   // =========================================================================
   // LOCKED VIEW (Password Gate)
   // =========================================================================
-  if (checkingSession) {
-    return (
-      <div className="auth-page">
-        <div className="auth-container">
-          <LoadingState label="Checking admin session" />
-        </div>
-      </div>
-    )
-  }
-
   if (!token) {
     return (
       <div className="auth-page">
@@ -421,7 +391,7 @@ export default function Admin() {
               Enter the server-configured admin password to inspect users, live activity, disputes, and audit logs.
             </p>
 
-            <form onSubmit={handleUnlock}>
+            <form onSubmit={handleUnlock} autoComplete="off">
               {loginError && <StatusMessage>{loginError}</StatusMessage>}
 
               <div className="auth-field">
@@ -430,8 +400,11 @@ export default function Admin() {
                   <Lock size={18} className="auth-field-icon" aria-hidden="true" />
                   <Input
                     id="admin-password"
+                    name="admin_access_code"
                     type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
+                    autoComplete="one-time-code"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -772,6 +745,15 @@ export default function Admin() {
                         <p><strong>Email Verified:</strong> {userDetail.user.email_confirmed_at ? 'Yes' : 'No'}</p>
                         <p><strong>Group Funds:</strong> {userDetail.groupMemberships.length}</p>
                       </div>
+
+                      {userDetail.user.is_suspended && (
+                        <StatusMessage tone="error">
+                          <strong>Account suspended (read-only balance view)</strong>
+                          <p className="mt-0.5">
+                            Reason: {userDetail.user.suspended_reason || 'Suspended by administrator'}
+                          </p>
+                        </StatusMessage>
+                      )}
 
                       {/* Safe Profile Editor */}
                       <form onSubmit={handleSaveProfile} className="space-y-3 border-t border-border pt-4">

@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, PiggyBank, Plus } from 'lucide-react'
 import { listMyFunds, createFund } from '../lib/groupFund'
 import { errorMessage } from '../lib/errorMessage'
+import { guardNotSuspended } from '../lib/suspension'
 import Card from '../components/card'
 import Badge from '../components/Badge'
 import Button from '../components/Button'
@@ -76,7 +77,7 @@ export default function GroupFundsList() {
           </div>
         </Card>
       ) : (
-        <Button onClick={() => setShowCreate(true)} className="w-full mb-4 flex items-center justify-center gap-2">
+        <Button onClick={() => { if (guardNotSuspended()) setShowCreate(true) }} className="w-full mb-4 flex items-center justify-center gap-2">
           <Plus size={18} /> New Fund
         </Button>
       )}

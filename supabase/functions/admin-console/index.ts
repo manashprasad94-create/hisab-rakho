@@ -205,7 +205,7 @@ serve(async (req) => {
         supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 200 }),
         supabaseAdmin
           .from('profiles')
-          .select('id, full_name, email, phone, upi_id, avatar_url, created_at')
+          .select('*')
           .order('created_at', { ascending: false }),
         supabaseAdmin
           .from('friend_transactions')
@@ -291,7 +291,8 @@ serve(async (req) => {
         const fStats = friendTxCountByUser.get(id) ?? { count: 0, disputed: 0, lastAt: null }
         const pStats = personalCountByUser.get(id) ?? { count: 0, lastAt: null }
         const bannedUntil = authUser?.banned_until ?? null
-        const isSuspended = Boolean(bannedUntil && new Date(bannedUntil).getTime() > nowMs)
+        const authBanned = Boolean(bannedUntil && new Date(bannedUntil).getTime() > nowMs)
+        const isSuspended = Boolean(profile?.is_suspended) || authBanned
         const lastSignInAt = authUser?.last_sign_in_at ?? null
 
         const activityCandidates = [lastSignInAt, fStats.lastAt, pStats.lastAt].filter(
@@ -311,6 +312,8 @@ serve(async (req) => {
           last_activity_at: activityCandidates[0] ?? null,
           email_confirmed: Boolean(authUser?.email_confirmed_at),
           is_suspended: isSuspended,
+          suspended_reason: profile?.suspended_reason ?? null,
+          suspended_at: profile?.suspended_at ?? null,
           banned_until: bannedUntil,
           friend_tx_count: fStats.count,
           disputed_count: fStats.disputed,
@@ -441,6 +444,7 @@ serve(async (req) => {
 
       const authUser = authRes.data?.user
       const bannedUntil = authUser?.banned_until ?? null
+      const authBanned = Boolean(bannedUntil && new Date(bannedUntil).getTime() > Date.now())
 
       return json({
         ok: true,
@@ -455,7 +459,9 @@ serve(async (req) => {
           last_sign_in_at: authUser?.last_sign_in_at ?? null,
           email_confirmed_at: authUser?.email_confirmed_at ?? null,
           banned_until: bannedUntil,
-          is_suspended: Boolean(bannedUntil && new Date(bannedUntil).getTime() > Date.now()),
+          is_suspended: Boolean(profileRes.data?.is_suspended) || authBanned,
+          suspended_reason: profileRes.data?.suspended_reason ?? null,
+          suspended_at: profileRes.data?.suspended_at ?? null,
         },
         balances: {
           to_receive: Number(toReceive.toFixed(2)),
@@ -523,7 +529,7 @@ serve(async (req) => {
     }
 
     // ----------------------------------------------------------------
-    // 5. Suspend / Reactivate User
+    // 5. Suspend / Reactivate User (Read-only balance access + reason)
     // ----------------------------------------------------------------
     if (action === 'set_user_suspension') {
       const userId = payload.userId
@@ -533,32 +539,74 @@ serve(async (req) => {
       }
       const reason = validateReason(payload.reason)
 
-      const { data: existingAuth, error: getErr } = await supabaseAdmin.auth.admin.getUserById(userId)
-      if (getErr || !existingAuth.user) {
-        return json({ error: 'Auth user not found' }, 404)
+      const [{ data: beforeProfile, error: profileReadErr }, { data: existingAuth, error: getErr }] =
+        await Promise.all([
+          supabaseAdmin
+            .from('profiles')
+            .select('id, is_suspended, suspended_reason, suspended_at')
+            .eq('id', userId)
+            .maybeSingle(),
+          supabaseAdmin.auth.admin.getUserById(userId),
+        ])
+
+      if (profileReadErr) {
+        if (profileReadErr.message.includes('is_suspended')) {
+          return json(
+            { error: 'Suspension columns missing. Apply migration 20261213000001_user_suspension_enforcement.sql first.' },
+            500
+          )
+        }
+        throw profileReadErr
+      }
+      if (!beforeProfile && (getErr || !existingAuth.user)) {
+        return json({ error: 'User not found' }, 404)
       }
 
-      const { data: updatedAuth, error: banErr } = await supabaseAdmin.auth.admin.updateUserById(
-        userId,
-        { ban_duration: suspended ? '876000h' : 'none' }
-      )
-      if (banErr) throw banErr
+      // Ensure auth-level login is not blocked so the suspended user can still view balances
+      if (existingAuth?.user?.banned_until) {
+        const { error: unbanErr } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+          ban_duration: 'none',
+        })
+        if (unbanErr) throw unbanErr
+      }
+
+      const nowIso = new Date().toISOString()
+      const { data: updatedProfile, error: updateErr } = await supabaseAdmin
+        .from('profiles')
+        .update({
+          is_suspended: suspended,
+          suspended_reason: suspended ? reason : null,
+          suspended_at: suspended ? nowIso : null,
+        })
+        .eq('id', userId)
+        .select('id, is_suspended, suspended_reason, suspended_at')
+        .single()
+
+      if (updateErr) throw updateErr
 
       await writeAuditLog(supabaseAdmin, {
         action: suspended ? 'suspend_user' : 'unsuspend_user',
         target_user_id: userId,
-        target_table: 'auth.users',
+        target_table: 'profiles',
         target_id: userId,
         reason,
-        before_state: { banned_until: existingAuth.user.banned_until ?? null },
-        after_state: { banned_until: updatedAuth.user?.banned_until ?? null },
+        before_state: {
+          is_suspended: beforeProfile?.is_suspended ?? false,
+          suspended_reason: beforeProfile?.suspended_reason ?? null,
+        },
+        after_state: {
+          is_suspended: updatedProfile.is_suspended,
+          suspended_reason: updatedProfile.suspended_reason,
+        },
         ip_address: clientIp,
       })
 
       return json({
         ok: true,
-        is_suspended: suspended,
-        banned_until: updatedAuth.user?.banned_until ?? null,
+        is_suspended: updatedProfile.is_suspended,
+        suspended_reason: updatedProfile.suspended_reason,
+        suspended_at: updatedProfile.suspended_at,
+        banned_until: null,
       })
     }
 

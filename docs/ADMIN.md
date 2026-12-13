@@ -7,13 +7,13 @@ The `/admin` route activates a password-gated operations console directly on the
 - The admin password is **never** bundled into the frontend (`VITE_*`).
 - Password verification happens server-side in the `admin-console` Supabase Edge Function (`supabase/functions/admin-console/index.ts`) using `ADMIN_PANEL_PASSWORD`.
 - Brute-force protection locks login attempts per IP for 15 minutes after 5 consecutive failures (`admin_login_attempts`).
-- Successful unlock issues an HMAC-SHA256 signed session token (`x-admin-token`, valid for 4 hours) stored only in browser `sessionStorage`.
+- Successful unlock issues an HMAC-SHA256 signed session token (`x-admin-token`, valid for 4 hours) kept strictly in React memory (never persisted to `sessionStorage`, `localStorage`, or browser password managers).
 - All administrative mutations are bounded, validated, and recorded in `public.admin_audit_logs` with `before_state`, `after_state`, and a mandatory `reason`.
 
 ## Deployment Checklist
 
-1. **Apply the database migration:**
-   Run `supabase/migrations/20261213000000_admin_console.sql` in your Supabase SQL Editor or via `supabase db push`.
+1. **Apply the database migrations:**
+   Run `supabase/migrations/20261213000000_admin_console.sql` and `supabase/migrations/20261213000001_user_suspension_enforcement.sql` in your Supabase SQL Editor or via `supabase db push`.
 
 2. **Set the Edge Function secret(s):**
    ```bash

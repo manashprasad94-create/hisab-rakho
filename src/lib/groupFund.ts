@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { useAuthStore } from '../store/authStore'
+import { assertAccountActive, throwWithSuspensionCheck } from './suspension'
 
 export async function listMyFunds() {
   const userId = useAuthStore.getState().user?.id
@@ -18,10 +19,11 @@ export async function listMyFunds() {
 }
 
 export async function createFund(name: string) {
+  assertAccountActive()
   const { data, error } = await supabase.rpc('create_group_fund_atomic', {
     p_name: name.trim(),
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
   return { id: data }
 }
 
@@ -50,12 +52,13 @@ export async function listFundMembers(fundId: string) {
 }
 
 export async function addFundMember(fundId: string, email: string, role: 'admin' | 'member') {
+  assertAccountActive()
   const { data, error } = await supabase.rpc('add_group_fund_member', {
     p_fund_id: fundId,
     p_email: email.trim().toLowerCase(),
     p_role: role,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
   return data
 }
 
@@ -92,6 +95,7 @@ export async function addFundExpense(
   category: string,
   paymentMode: 'cash' | 'online'
 ) {
+  assertAccountActive()
   const { data, error } = await supabase.rpc('spend_group_fund', {
     p_fund_id: fundId,
     p_amount: amount,
@@ -99,7 +103,7 @@ export async function addFundExpense(
     p_category: category,
     p_payment_mode: paymentMode,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
   return data
 }
 
@@ -111,6 +115,7 @@ export async function depositToFundHolder(
   reason: string,
   depositDate: string
 ) {
+  assertAccountActive()
   if (!Number.isFinite(amount) || amount <= 0 || !Number.isSafeInteger(Math.round(amount * 100)) || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-8) {
     throw new Error('Enter an amount greater than zero with at most two decimal places')
   }
@@ -123,5 +128,5 @@ export async function depositToFundHolder(
     p_reason: reason.trim(),
     p_deposit_date: depositDate,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 }

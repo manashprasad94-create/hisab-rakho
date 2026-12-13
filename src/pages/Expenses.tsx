@@ -32,6 +32,7 @@ import {
 } from '../lib/expenseDisplay'
 import { exportToCsv } from '../lib/exportCsv'
 import { localDate } from '../lib/localDate'
+import { guardNotSuspended } from '../lib/suspension'
 
 export default function Expenses() {
   const navigate = useNavigate()
@@ -199,7 +200,7 @@ export default function Expenses() {
       </div>
 
       <div className="flex gap-2 mb-5">
-        <Button onClick={() => navigate('/add-expense')} className="flex-1 min-w-[140px] flex items-center justify-center gap-2">
+        <Button onClick={() => { if (guardNotSuspended()) navigate('/add-expense') }} className="flex-1 min-w-[140px] flex items-center justify-center gap-2">
           <Plus size={18} /> Add Expense
         </Button>
         <Button

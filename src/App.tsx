@@ -41,6 +41,9 @@ import { Bell } from 'lucide-react'
 import Updates from './pages/Updates'
 import CalculatorButton from './components/CalculatorButton'
 import CalculatorModal from './components/CalculatorModal'
+import SuspendedModal from './components/SuspendedModal'
+import { guardNotSuspended } from './lib/suspension'
+import type { Profile as UserProfile } from './types/database'
 
 const Admin = lazy(() => import('./pages/Admin'))
 
@@ -184,6 +187,12 @@ function Dashboard() {
         </div>
       </PageHeader>
       {dashboardError && <StatusMessage>{dashboardError}</StatusMessage>}
+      {profile?.is_suspended && (
+        <StatusMessage tone="error">
+          <strong>Account suspended (read-only balance mode).</strong>{' '}
+          {profile.suspended_reason ? `Reason: ${profile.suspended_reason}` : 'Suspended by administrator.'}
+        </StatusMessage>
+      )}
       <div className="dashboard-balances">
         <Card onClick={() => navigate('/balance/receive')} className="dashboard-balance">
           <div className="dashboard-balance-title"><ArrowDownLeft size={18} className="text-receive" aria-hidden="true" />You'll Get</div>
@@ -194,7 +203,16 @@ function Dashboard() {
           {loading ? <div className="skeleton h-9 w-3/4 rounded" aria-label="Loading balance" /> : <p className="balance-value text-owe">₹{toPay.toFixed(0)}</p>}
         </Card>
       </div>
-      <Button onClick={() => navigate('/add-transaction')} className="w-full sm:w-auto"><Plus size={18} aria-hidden="true" />Add Transaction</Button>
+      <Button
+        onClick={() => {
+          if (!guardNotSuspended()) return
+          navigate('/add-transaction')
+        }}
+        className="w-full sm:w-auto"
+      >
+        <Plus size={18} aria-hidden="true" />
+        Add Transaction
+      </Button>
       <div className="dashboard-tools">
         <Card onClick={() => navigate('/group-funds')}>
           <span className="tool-icon"><PiggyBank size={22} aria-hidden="true" /></span>
@@ -298,6 +316,27 @@ function App() {
     // Register push notifications
 
     registerPushNotifications().catch(() => {})
+
+    // Listen for real-time profile updates (e.g. account suspension / reactivation)
+    const profileChannel = supabase
+      .channel(`profile-status-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'profiles',
+          filter: `id=eq.${user.id}`,
+        },
+        (payload) => {
+          setProfile(payload.new as UserProfile)
+        }
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(profileChannel)
+    }
 
   }, [user, setProfile])
 
@@ -550,6 +589,7 @@ function App() {
       </Routes>
       </RouteFrame>
       <GlobalCalculator />
+      {user && <SuspendedModal />}
 
     </BrowserRouter>
   )

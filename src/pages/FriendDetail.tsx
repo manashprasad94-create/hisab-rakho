@@ -26,6 +26,7 @@ import Avatar from '../components/Avatar'
 import EmptyState from '../components/EmptyState'
 import { sendEmailReminder } from '../lib/notify'
 import { errorMessage } from '../lib/errorMessage'
+import { guardNotSuspended } from '../lib/suspension'
 
 export default function FriendDetail() {
   const { friendId } = useParams<{ friendId: string }>()
@@ -298,7 +299,7 @@ export default function FriendDetail() {
 
       <Button
         variant="secondary"
-        onClick={() => navigate(`/add-transaction?friendId=${friendId}`)}
+        onClick={() => { if (guardNotSuspended()) navigate(`/add-transaction?friendId=${friendId}`) }}
         className="w-full mb-5 flex items-center justify-center gap-2"
       >
         <Plus size={18} /> Add Transaction

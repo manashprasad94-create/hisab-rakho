@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { useAuthStore } from '../store/authStore'
+import { assertAccountActive, throwWithSuspensionCheck } from './suspension'
 
 export async function createExternalTransaction(
   contactName: string,
@@ -8,6 +9,7 @@ export async function createExternalTransaction(
   category: string,
   direction: 'they_owe_me' | 'i_owe_them'
 ) {
+  assertAccountActive()
   const userId = useAuthStore.getState().user?.id
   if (!userId) throw new Error('Not logged in')
 
@@ -25,7 +27,7 @@ export async function createExternalTransaction(
     })
     .select()
     .single()
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
   return data
 }
 
@@ -43,14 +45,16 @@ export async function listExternalTransactions() {
 }
 
 export async function markExternalAsSettled(id: string) {
+  assertAccountActive()
   const { error } = await supabase
     .from('external_transactions')
     .update({ status: 'settled', remaining_amount: 0, updated_at: new Date().toISOString() })
     .eq('id', id)
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 }
 
 export async function deleteExternalTransaction(id: string) {
+  assertAccountActive()
   const { error } = await supabase.from('external_transactions').delete().eq('id', id)
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 }

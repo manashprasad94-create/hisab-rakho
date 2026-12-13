@@ -6,6 +6,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, UtensilsCrossed, ShoppingBag, MoreHorizontal, Zap, Wrench } from 'lucide-react'
 import { addFundExpense } from '../lib/groupFund'
 import { errorMessage } from '../lib/errorMessage'
+import { guardNotSuspended } from '../lib/suspension'
 import Card from '../components/card'
 import Button from '../components/Button'
 
@@ -29,6 +30,7 @@ export default function AddFundExpense() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!guardNotSuspended()) return
     setError('')
     if (!amount || Number(amount) <= 0) return setError('Enter a valid amount')
     if (!reason.trim()) return setError('Enter what this was spent on')

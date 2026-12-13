@@ -6,6 +6,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, PiggyBank, MinusCircle, PlusCircle, History, Users } from 'lucide-react'
 import { getMyRoleInFund, getHolderBalances } from '../lib/groupFund'
 import { errorMessage } from '../lib/errorMessage'
+import { guardNotSuspended } from '../lib/suspension'
 import { supabase } from '../lib/supabase'
 import Card from '../components/card'
 import Button from '../components/Button'
@@ -106,12 +107,12 @@ export default function GroupFund() {
 
       <div className="flex gap-2 mb-3">
         {role === 'owner' && (
-          <Button onClick={() => navigate(`/group-fund/${fundId}/deposit`)} className="flex-1 flex items-center justify-center gap-2">
+          <Button onClick={() => { if (guardNotSuspended()) navigate(`/group-fund/${fundId}/deposit`) }} className="flex-1 flex items-center justify-center gap-2">
             <PlusCircle size={16} /> Add Money
           </Button>
         )}
         {canAddExpense && (
-          <Button onClick={() => navigate(`/group-fund/${fundId}/add-expense`)} className="flex-1 flex items-center justify-center gap-2">
+          <Button onClick={() => { if (guardNotSuspended()) navigate(`/group-fund/${fundId}/add-expense`) }} className="flex-1 flex items-center justify-center gap-2">
             <MinusCircle size={16} /> Add Expense
           </Button>
         )}

@@ -5,6 +5,9 @@ export type Profile = {
   upi_id: string | null
   phone: string | null
   avatar_url: string | null
+  is_suspended?: boolean
+  suspended_reason?: string | null
+  suspended_at?: string | null
   created_at: string
 }
 

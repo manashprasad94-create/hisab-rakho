@@ -8,6 +8,7 @@ import { listFriends, searchUserByEmail, searchUserByPhone, sendFriendRequest } 
 import { createTransaction, createGroupExpense, createBulkTransactions, checkReciprocalPending, acceptTransaction } from '../lib/transactions'
 import { createExternalTransaction } from '../lib/externalTransactions'
 import { errorMessage } from '../lib/errorMessage'
+import { guardNotSuspended } from '../lib/suspension'
 import Card from '../components/card'
 import Button from '../components/Button'
 import Avatar from '../components/Avatar'
@@ -76,6 +77,7 @@ export default function AddTransaction() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!guardNotSuspended()) return
     setError('')
     if (!Number.isFinite(Number(amount)) || Number(amount) <= 0 ||
         Math.abs(Number(amount) * 100 - Math.round(Number(amount) * 100)) > 1e-8) {

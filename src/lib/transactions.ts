@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
 import { useAuthStore } from '../store/authStore'
 import { sendNotification } from './notify'
+import { assertAccountActive, throwWithSuspensionCheck } from './suspension'
 
 // Create a group expense: payer covers total, splits equally among all participants (excluding payer)
 export async function createGroupExpense(
@@ -9,6 +10,7 @@ export async function createGroupExpense(
   reason: string,
   category: string
 ) {
+  assertAccountActive()
   const userId = useAuthStore.getState().user?.id
   if (!userId) throw new Error('Not logged in')
   if (participantIds.length === 0) throw new Error('Select at least one participant')
@@ -30,7 +32,7 @@ export async function createGroupExpense(
     p_reason: reason,
     p_category: category,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 
   // notify each participant
   const payerName = useAuthStore.getState().profile?.full_name || 'Someone'
@@ -42,8 +44,8 @@ export async function createGroupExpense(
       `${payerName} split "${reason || 'an expense'}" — your share is ₹${splitAmount}`
     )
   }
-
 }
+
 // Check if the friend already has a pending_acceptance transaction claiming the reverse direction
 export async function checkReciprocalPending(friendId: string, amount: number) {
   const userId = useAuthStore.getState().user?.id
@@ -61,7 +63,7 @@ export async function checkReciprocalPending(friendId: string, amount: number) {
 
   return data && data.length > 0 ? data[0] : null
 }
-// Create a transaction. direction: 'i_paid' means current user paid for friend (friend owes current user).
+
 // Create the same transaction amount individually for multiple friends (not split)
 export async function createBulkTransactions(
   friendIds: string[],
@@ -69,6 +71,7 @@ export async function createBulkTransactions(
   reason: string,
   category: string
 ) {
+  assertAccountActive()
   if (!friendIds.length || new Set(friendIds).size !== friendIds.length) {
     throw new Error('Select each friend only once')
   }
@@ -78,7 +81,7 @@ export async function createBulkTransactions(
     p_reason: reason,
     p_category: category,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 
   const creatorName = useAuthStore.getState().profile?.full_name || 'Someone'
   for (const friendId of friendIds) {
@@ -86,6 +89,8 @@ export async function createBulkTransactions(
       `${creatorName} wants to record ₹${amount} — ${reason || 'no reason'}. Please review.`)
   }
 }
+
+// Create a transaction. direction: 'i_paid' means current user paid for friend (friend owes current user).
 // 'they_paid' means friend paid for current user (current user owes friend).
 export async function createTransaction(
   friendId: string,
@@ -94,6 +99,7 @@ export async function createTransaction(
   category: string,
   direction: 'i_paid' | 'they_paid'
 ) {
+  assertAccountActive()
   const userId = useAuthStore.getState().user?.id
   if (!userId) throw new Error('Not logged in')
 
@@ -104,7 +110,7 @@ export async function createTransaction(
     p_category: category,
     p_direction: direction,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 
   const recipientId = friendId
   const creatorName = useAuthStore.getState().profile?.full_name || 'Someone'
@@ -125,23 +131,25 @@ export async function editPendingTransaction(
   reason: string,
   category: string
 ) {
+  assertAccountActive()
   const { data, error } = await supabase.rpc('edit_pending_friend_transaction', {
     p_transaction_id: transactionId,
     p_amount: amount,
     p_reason: reason,
     p_category: category,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
   return data
 }
 
 // Accept a pending_acceptance transaction — only the non-creator party should call this
 export async function acceptTransaction(transactionId: string) {
+  assertAccountActive()
   const userId = useAuthStore.getState().user?.id
   const { data, error } = await supabase.rpc('accept_friend_transaction', {
     p_transaction_id: transactionId,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 
   if (data && data.created_by !== userId) {
     const accepterName = useAuthStore.getState().profile?.full_name || 'Someone'
@@ -158,18 +166,18 @@ export async function acceptTransaction(transactionId: string) {
 
 // Reject a pending_acceptance transaction — removes it entirely
 export async function rejectTransaction(transactionId: string) {
+  assertAccountActive()
   const { data, error } = await supabase.rpc('reject_friend_transaction', {
     p_transaction_id: transactionId,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 
-    if (data) {
+  if (data) {
     const userId = useAuthStore.getState().user?.id
     sendNotification(data.created_by, 'Transaction rejected', `Your transaction of ₹${data.amount} was rejected`, `/friends/${userId}`)
   }
 }
 
-// Reject a claimed payment
 // List all transactions involving current user, with friend profile joined
 export async function listTransactionsWithFriend(friendId: string, offset = 0, limit = 50) {
   const userId = useAuthStore.getState().user?.id
@@ -201,6 +209,7 @@ export async function listFriendBalances() {
 
 // Step 1 of settlement: payee marks that they paid some amount (creates payment_record, unconfirmed)
 export async function markAsPaid(transactionId: string, amount: number) {
+  assertAccountActive()
   const userId = useAuthStore.getState().user?.id
   if (!userId) throw new Error('Not logged in')
 
@@ -208,7 +217,7 @@ export async function markAsPaid(transactionId: string, amount: number) {
     p_transaction_id: transactionId,
     p_amount: amount,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 
   // Notify the person owed, who must confirm receipt.
   const { data: txn } = await supabase
@@ -219,12 +228,12 @@ export async function markAsPaid(transactionId: string, amount: number) {
 
   if (txn) {
     const payerName = useAuthStore.getState().profile?.full_name || 'Someone'
-    const userId = useAuthStore.getState().user?.id
+    const currentUserId = useAuthStore.getState().user?.id
     sendNotification(
       txn.payer_id,
       'Payment claimed',
       `${payerName} marked ₹${amount} as paid — please confirm`,
-      `/friends/${userId}`
+      `/friends/${currentUserId}`
     )
   }
 
@@ -233,10 +242,11 @@ export async function markAsPaid(transactionId: string, amount: number) {
 
 // Step 2 of settlement: payer confirms receipt -> reduces remaining_amount, updates status
 export async function confirmPayment(paymentRecordId: string) {
+  assertAccountActive()
   const { data: confirmedAmount, error } = await supabase.rpc('confirm_friend_payment', {
     p_payment_record_id: paymentRecordId,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 
   // notify the payer that their payment was confirmed
   const { data: paymentRecord } = await supabase
@@ -258,10 +268,11 @@ export async function confirmPayment(paymentRecordId: string) {
 
 // Reject a claimed payment
 export async function rejectPayment(paymentRecordId: string) {
+  assertAccountActive()
   const { data: record, error } = await supabase.rpc('reject_friend_payment', {
     p_payment_record_id: paymentRecordId,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 
   if (record) {
     sendNotification(

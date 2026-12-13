@@ -9,6 +9,8 @@ import Badge from '../components/Badge'
 import EmptyState from '../components/EmptyState'
 import Button from '../components/Button'
 
+import { guardNotSuspended } from '../lib/suspension'
+
 export default function PersonalNotes() {
   const navigate = useNavigate()
   const [notes, setNotes] = useState<any[]>([])
@@ -25,6 +27,7 @@ export default function PersonalNotes() {
   }, [])
 
   const handleMarkSettled = async (id: string) => {
+    if (!guardNotSuspended()) return
     await markExternalAsSettled(id)
     loadData()
   }
@@ -32,6 +35,7 @@ export default function PersonalNotes() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
 
   const handleDeleteClick = (id: string) => {
+    if (!guardNotSuspended()) return
     if (confirmDeleteId === id) {
       deleteExternalTransaction(id).then(loadData)
       setConfirmDeleteId(null)

@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { useAuthStore } from '../store/authStore'
+import { assertAccountActive, throwWithSuspensionCheck } from './suspension'
 
 // Search a user by exact email (for adding friends)
 export async function searchUserByEmail(email: string) {
@@ -25,43 +26,48 @@ export async function searchUserByPhone(phone: string) {
 
 // Store an invite for someone not yet registered
 export async function createPendingInvite(email: string) {
+  assertAccountActive()
   const { data, error } = await supabase.rpc('create_pending_invite', {
     p_email: email.trim().toLowerCase(),
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
   return data
 }
 
 // Send a friend request (creates friendship row, status pending)
 export async function sendFriendRequest(friendId: string) {
+  assertAccountActive()
   const { data, error } = await supabase.rpc('send_friend_request', {
     p_friend_id: friendId,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
   return data
 }
 
 // Accept a pending friend request
 export async function acceptFriendRequest(friendshipId: string) {
+  assertAccountActive()
   const { error } = await supabase.rpc('accept_friend_request', {
     p_friendship_id: friendshipId,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 }
 
 // Reject/remove a friend request or friendship
 export async function rejectFriendRequest(friendshipId: string) {
+  assertAccountActive()
   const { error } = await supabase.rpc('remove_friendship', {
     p_friendship_id: friendshipId,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 }
 
 export async function removeFriendship(friendshipId: string) {
+  assertAccountActive()
   const { error } = await supabase.rpc('remove_friendship', {
     p_friendship_id: friendshipId,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 }
 
 // List accepted friends, joined with their profile info
@@ -110,8 +116,9 @@ export async function listSentRequests() {
 }
 
 export async function cancelFriendRequest(friendshipId: string) {
+  assertAccountActive()
   const { error } = await supabase.rpc('remove_friendship', {
     p_friendship_id: friendshipId,
   })
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 }

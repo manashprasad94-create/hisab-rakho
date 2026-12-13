@@ -1,8 +1,10 @@
 import { supabase } from './supabase'
 import { useAuthStore } from '../store/authStore'
 import { localDate } from './localDate'
+import { assertAccountActive, throwWithSuspensionCheck } from './suspension'
 
 export async function addExpense(amount: number, category: string, note: string, spentOn: string, paymentMode: 'cash' | 'online' = 'online') {
+  assertAccountActive()
   const userId = useAuthStore.getState().user?.id
   if (!userId) throw new Error('Not logged in')
 
@@ -11,7 +13,7 @@ export async function addExpense(amount: number, category: string, note: string,
     .insert({ user_id: userId, amount, category, note, spent_on: spentOn, payment_mode: paymentMode })
     .select()
     .single()
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
   return data
 }
 
@@ -34,23 +36,26 @@ export async function listExpenses(month?: string) {
   if (error) throw error
   return data
 }
+
 export async function updateExpense(
   id: string,
   updates: { amount?: number; category?: string; note?: string; spent_on?: string; payment_mode?: 'cash' | 'online' }
 ) {
+  assertAccountActive()
   const { data, error } = await supabase
     .from('personal_expenses')
     .update(updates)
     .eq('id', id)
     .select()
     .single()
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
   return data
 }
 
 export async function deleteExpense(id: string) {
+  assertAccountActive()
   const { error } = await supabase.from('personal_expenses').delete().eq('id', id)
-  if (error) throw error
+  if (error) throwWithSuspensionCheck(error)
 }
 
 // Aggregated totals by category, for current month by default
