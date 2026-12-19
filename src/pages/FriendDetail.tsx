@@ -579,7 +579,7 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
               </button>
             )}
             <p className="border-t border-border px-3 py-2 text-xs text-text-muted">
-              Settled entries are deleted for both friends after 30 days. Unpaid and pending entries stay.
+              Settled entries are deleted for both friends after 90 days. Unpaid and pending entries stay.
             </p>
           </div>
         </details>

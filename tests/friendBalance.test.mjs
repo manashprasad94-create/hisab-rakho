@@ -115,26 +115,29 @@ test('friend balances, offsets and payments', async () => {
  await db.exec(`
    create table friend_chat_archives(history jsonb);
    insert into friend_transactions(status,remaining_amount,updated_at)
-   select s,d,now()-interval '31 days' from (values
+   select s,d,now()-interval '91 days' from (values
      ('settled',0), ('settled',0), ('pending',10), ('pending_acceptance',5),
      ('partially_paid',4), ('settled',0), ('settled',2)) v(s,d);
    insert into payment_records(transaction_id,confirmed,confirmed_at)
      select id, n=1, case when n=1 then now() end from
        (select id,row_number() over () n from friend_transactions where status='settled' and remaining_amount=0) t
        where n<=2;
+   insert into friend_transactions(status,remaining_amount,updated_at)
+     values ('settled',0,now()-interval '89 days');
    insert into friend_chat_archives select jsonb_agg(to_jsonb(t) || jsonb_build_object('payments',
      coalesce((select jsonb_agg(to_jsonb(p)) from payment_records p where p.transaction_id=t.id),'[]')))
      from friend_transactions t;
  `)
  await db.exec(sql('20261220000000_friend_chat_retention').split('create extension if not exists pg_cron')[0])
+ await db.exec(sql('20261220000001_friend_chat_retention_90_days'))
  await db.exec(`
    insert into friend_transactions(status,remaining_amount,updated_at) values ('settled',0,now()-interval '60 days');
    select expire_friend_chat_history();
    select expire_friend_chat_history();
  `)
- assert.equal((await one('select count(*)::int n from friend_transactions')).n,7)
+ assert.equal((await one('select count(*)::int n from friend_transactions')).n,8)
  assert.equal((await one('select count(*)::int n from payment_records')).n,2)
- assert.equal((await one('select jsonb_array_length(history) n from friend_chat_archives')).n,6)
+ assert.equal((await one('select jsonb_array_length(history) n from friend_chat_archives')).n,7)
  assert.equal((await one('select count(*)::int n from friend_transactions where settled_at is not null')).n,1)
  } finally {await db.close()}
 })
