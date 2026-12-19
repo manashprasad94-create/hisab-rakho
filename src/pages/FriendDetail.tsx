@@ -28,6 +28,9 @@ import {
   listTransactionsWithFriend,
   listFriendBalances,
   markAsPaid,
+  recordBalancePayment,
+  manageFriendDues,
+  type DuesAdjustment,
   confirmPayment,
   rejectPayment,
   getTransactionPaymentRecords,
@@ -40,6 +43,7 @@ import CalculatorButton from '../components/CalculatorButton'
 import Card from '../components/card'
 import Badge from '../components/Badge'
 import Button from '../components/Button'
+import BalancePayment from '../components/BalancePayment'
 import Avatar from '../components/Avatar'
 import EmptyState from '../components/EmptyState'
 import { sendEmailReminder } from '../lib/notify'
@@ -88,6 +92,7 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
   const [pendingByTxn, setPendingByTxn] = useState<Record<string, any[]>>({})
   const [confirmedByTxn, setConfirmedByTxn] = useState<Record<string, any[]>>({})
   const [openOnly, setOpenOnly] = useState(false)
+  const [adjustment, setAdjustment] = useState<DuesAdjustment | null>(null)
   const [balances, setBalances] = useState<Awaited<ReturnType<typeof listFriendBalances>>>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -165,10 +170,12 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
         return
       }
 
-      const [txns, totals] = await Promise.all([
+      const [txns, totals, latest] = await Promise.all([
         listTransactionsWithFriend(friendId, 0, 50, openOnly),
         listFriendBalances(),
+        manageFriendDues(friendId, 'latest').catch(() => null),
       ])
+      setAdjustment(latest)
       setBalances(totals.filter((row) => row.friend_id === friendId))
       setTransactions(txns)
       setHasMore(txns.length === 50)
@@ -525,13 +532,26 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
           </strong>
         </div>
         {(openOnly || balances.length > 0) && (
-          <Button variant={!openOnly && netBalance < 0 ? 'primary' : 'secondary'} onClick={() => changeView(!openOnly)}>
-            {openOnly ? 'Show all' : netBalance < 0 ? 'Pay now' : 'View open'}
+          <Button size="sm" variant="secondary" onClick={() => changeView(!openOnly)}>
+            {openOnly ? 'Show all' : 'View open'}
           </Button>
+        )}
+        {friendId && (balances.length > 0 || adjustment) && (
+          <BalancePayment
+            key={friendId + '/' + netBalance}
+            balance={netBalance}
+            friend={friendFirstName}
+            hasOpposingDues={balances.some(b => b.direction === 'pay') && balances.some(b => b.direction === 'receive')}
+            adjustedAmount={adjustment?.amount}
+            onUndo={() => runAction(() => manageFriendDues(friendId, 'undo', undefined, adjustment?.id))}
+            onRecord={(amount, offsetOnly) => runAction(() => offsetOnly
+              ? manageFriendDues(friendId, 'adjust', netBalance)
+              : recordBalancePayment(friendId, amount, netBalance))}
+          />
         )}
       </section>
       )}
-      {openOnly && <p className="mb-5 text-sm text-text-muted">Open expenses are settled individually. Each payment needs confirmation.</p>}
+      {openOnly && <p className="mb-5 text-sm text-text-muted">Balance payments reduce the newest unpaid expenses first.</p>}
 
       {/* Conversational Split Timeline */}
       {visibleTransactions.length === 0 ? (
@@ -558,6 +578,8 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
                   const totalAmount = Number(t.amount || 0)
                   const remainingAmount = Number(t.remaining_amount || 0)
                   const paidAmount = Math.max(0, Number((totalAmount - remainingAmount).toFixed(2)))
+                  const offset = Number(t.offset_amount || 0)
+                  const cash = Math.max(0, Number((paidAmount - offset).toFixed(2)))
                   const paymentLabel = `Paid by ${iAmPayee ? 'you' : friendFirstName}`
                   const metadata = [t.category, formatTime(t.created_at)].filter(Boolean).join(' · ')
                   const creatorLabel = iCreatedIt ? 'Added by you' : `Added by ${friendFirstName}`
@@ -595,12 +617,17 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
                             className={`text-text-muted transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                         </button>
 
+                        {offset > 0 && (
+                          <p className="mt-1 text-xs text-text-muted">
+                            ₹{formatAmount(offset)} automatically settled from outstanding dues
+                          </p>
+                        )}
                         {/* Expanded Details & Updates */}
-                        {isExpanded && isSettled && (
+                        {isExpanded && isSettled && (offset === 0 || cash > 0) && (
                           <p className="mt-2 flex items-center gap-1.5 border-t border-border/80 pt-2 text-xs font-medium text-receive">
                             <CheckCircle2 size={14} aria-hidden="true" />
                             <span className="shrink-0">Settled ·</span>
-                            <span className="truncate" title={paymentLabel}>{paymentLabel}</span>
+                            <span className="truncate" title={paymentLabel}>{offset > 0 ? '₹' + formatAmount(cash) + ' paid' : paymentLabel}</span>
                             {lastConfirmedAt && <span className="shrink-0">· {formatShortDate(lastConfirmedAt)}</span>}
                           </p>
                         )}
@@ -616,7 +643,7 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
                                   : isDisputed
                                     ? 'Disputed'
                                     : t.status === 'partially_paid'
-                                      ? `Partially paid · ₹${formatAmount(paidAmount)} of ₹${formatAmount(totalAmount)} paid`
+                                      ? `₹${formatAmount(remainingAmount)} left of ₹${formatAmount(totalAmount)}`
                                       : iAmPayee
                                         ? `You need to pay ${friendFirstName}`
                                         : `${friendFirstName} needs to pay you`}
@@ -628,7 +655,7 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
 
                             {confirmed.length > 0 && (
                               <p className="text-xs text-text-muted">
-                                {confirmed.length} confirmed payment{confirmed.length === 1 ? '' : 's'} (₹{formatAmount(paidAmount)} received) · ₹{formatAmount(remainingAmount)} left
+                                {confirmed.length} confirmed payment{confirmed.length === 1 ? '' : 's'} · ₹{formatAmount(cash)} paid
                               </p>
                             )}
 
@@ -690,7 +717,7 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
                             )}
 
                             {/* Active payment & confirmation actions */}
-                            {!archived && t.status !== 'pending_acceptance' && (
+                            {!archived && !isDisputed && remainingAmount > 0 && t.status !== 'pending_acceptance' && (
                               <div className="flex gap-2 flex-wrap">
                                 {iAmPayee && pending.length === 0 && (
                                   <>

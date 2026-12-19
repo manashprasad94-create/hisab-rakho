@@ -310,3 +310,36 @@ export async function getTransactionPaymentRecords(transactionIds: string[]) {
   if (error) throw error
   return data
 }
+
+export type DuesAdjustment = { id: string; amount: number }
+
+export async function manageFriendDues(friendId: string, action: 'latest' | 'adjust' | 'undo',
+  balance?: number, receipt?: string): Promise<DuesAdjustment | null> {
+  if (action !== 'latest') assertAccountActive()
+  const { data, error } = await supabase.rpc('manage_friend_dues', {
+    p_friend_id: friendId, p_action: action, p_balance: balance ?? null, p_receipt: receipt ?? null,
+  })
+  if (error) throwWithSuspensionCheck(error)
+  if (action !== 'latest' && data) {
+    const { user, profile } = useAuthStore.getState()
+    const undo = action === 'undo'
+    const message = undo ? 'reopened' : 'matched'
+    void sendNotification(friendId, undo ? 'Adjustment undone' : 'Dues adjusted',
+      `${profile?.full_name || 'Your friend'} ${message} ₹${data.amount} in mutual dues. No money moved.`,
+      `/friends/${user?.id}`)
+  }
+  return data
+}
+
+export async function recordBalancePayment(friendId: string, amount: number, balance: number) {
+  assertAccountActive()
+  const { error } = await supabase.rpc('record_friend_balance_payment', {
+    p_friend_id: friendId, p_amount: amount, p_expected_balance: balance, p_offset_only: false,
+  })
+  if (error) throwWithSuspensionCheck(error)
+  const { user, profile } = useAuthStore.getState()
+  const name = profile?.full_name || 'Your friend'
+  const message = balance > 0 ? `${name} confirmed receiving ₹${amount} from you.`
+    : `${name} marked ₹${amount} as paid. Confirm receipt in your ledger.`
+  void sendNotification(friendId, 'Balance payment', message, `/friends/${user?.id}`)
+}
