@@ -10,13 +10,13 @@
   --color-primary: #203047;
   --color-primary-dark: #162438;
   --color-bg: #ffffff;
-  --color-bg-soft: #f4f5f2;
-  --color-surface-muted: #ecefea;
+  --color-bg-soft: #faf9f6;
+  --color-surface-muted: #f4f2ed;
   --color-text: #202a35;
-  --color-text-muted: #5d6872;
+  --color-text-muted: #565e69;
   --color-owe: #ad3545;
   --color-receive: #176548;
-  --color-border: #d8ded8;
+  --color-border: #e2dfd8;
   --color-control-border: #84919a;
   --shadow-sm: 0 2px 5px rgb(32 48 71 / 4%);
   --shadow-md: 0 8px 24px rgb(32 48 71 / 8%);
@@ -69,7 +69,7 @@ button, [role="button"] { cursor: pointer; -webkit-tap-highlight-color: transpar
 button:disabled { cursor: not-allowed; }
 input, textarea { caret-color: var(--color-primary); }
 ::selection { color: var(--color-primary); background: var(--color-accent); }
-::placeholder { color: #5d6872; opacity: 1; }
+::placeholder { color: #565e69; opacity: 1; }
 :focus-visible { outline: 3px solid var(--color-primary); outline-offset: 3px; }
 a { text-underline-offset: 4px; }
 h1, h2, h3 { text-wrap: balance; letter-spacing: -0.025em; }
@@ -278,6 +278,7 @@ button, input, select, textarea { font-variant-numeric: tabular-nums; }
 .dashboard-balance .balance-value { margin-top: 16px; }
 .dashboard-tools .hk-card { background: transparent; }
 .tool-icon { background: var(--color-surface-muted); color: var(--color-primary); }
+html:not(.dark) .tool-icon { background: var(--color-accent-soft); }
 .balance-panel { border-radius: var(--card-radius); padding: 24px; margin-bottom: 24px; background: var(--color-primary); color: white; }
 .balance-panel > p:first-child { font-size: 14px; font-weight: 600; }
 .balance-panel-receive { background: var(--color-success-soft); color: var(--color-receive); }
@@ -373,7 +374,8 @@ button, input, select, textarea { font-variant-numeric: tabular-nums; }
   .friend-picker { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (min-width: 900px) {
-  .app-navigation { background: var(--color-surface-muted); }
+  html:not(.dark) .app-navigation { background: var(--color-bg); }
+  html.dark .app-navigation { background: var(--color-surface-muted); }
   .navigation-link.active::after { width: 5px; height: 5px; right: 14px; bottom: auto; }
   .auth-page h1 { font-size: 32px; }
   .record-list .hk-card { padding: 20px 24px; }

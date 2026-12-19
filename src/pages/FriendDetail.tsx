@@ -2,10 +2,13 @@ import './FriendDetail.css'
 import LoadingState from '../components/LoadingState'
 import StatusMessage from '../components/StatusMessage'
 import { Input } from '../components/FormControls'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
+  ArrowDown,
+  Clock3,
+  CircleAlert,
   ArrowDownLeft,
   ArrowUpRight,
   CheckCircle2,
@@ -91,10 +94,18 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
   const [transactions, setTransactions] = useState<any[]>([])
   const [pendingByTxn, setPendingByTxn] = useState<Record<string, any[]>>({})
   const [confirmedByTxn, setConfirmedByTxn] = useState<Record<string, any[]>>({})
+  const [paymentPending, setPaymentPending] = useState(false)
   const [openOnly, setOpenOnly] = useState(false)
   const [adjustment, setAdjustment] = useState<DuesAdjustment | null>(null)
   const [balances, setBalances] = useState<Awaited<ReturnType<typeof listFriendBalances>>>([])
   const [loading, setLoading] = useState(true)
+  const timeline = useRef<HTMLDivElement>(null)
+  const pageSize = useRef(50)
+  const reading = useRef<{ id: string; top: number } | null>(null)
+  const request = useRef(0)
+  const followLatest = useRef(true)
+  const focusedTarget = useRef<string | null>(null)
+  const [showLatest, setShowLatest] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [hasMore, setHasMore] = useState(false)
   const [error, setError] = useState('')
@@ -108,7 +119,7 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
   useEffect(() => {
     if (chatAction) confirmation.current?.showModal()
   }, [chatAction])
-  // The settlement view starts expanded, the full timeline starts collapsed.
+  // Both views start compact, except for a directly linked entry.
   const [toggledIds, setToggledIds] = useState<Set<string>>(() =>
     targetId ? new Set([targetId]) : new Set()
   )
@@ -134,10 +145,29 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
         pendingMap[record.transaction_id].push(record)
       }
     }
+    for (const rows of Object.values(confirmedMap)) {
+      rows.sort((a, b) => Date.parse(b.confirmed_at ?? b.marked_paid_at) - Date.parse(a.confirmed_at ?? a.marked_paid_at))
+    }
     return { pendingMap, confirmedMap }
   }
 
-  const loadData = useCallback(async () => {
+  // Preserve the first visible bubble even when a prepend changes a date group.
+  const rememberPosition = useCallback(() => {
+    const pane = timeline.current
+    reading.current = null
+    if (!pane || followLatest.current) return
+    const top = pane.getBoundingClientRect().top
+    for (const item of pane.querySelectorAll<HTMLElement>('.thread-bubble')) {
+      const rect = item.getBoundingClientRect()
+      if (rect.bottom > top) {
+        reading.current = { id: item.id, top: rect.top - top }
+        break
+      }
+    }
+  }, [])
+
+  const loadData = useCallback(async (older = false) => {
+    const token = ++request.current
     if (!friendId) return
     setError('')
     try {
@@ -145,6 +175,7 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
         archiveRequested ? 'archive' as const : getFriendChatMode(friendId),
         supabase.from('profiles').select('*').eq('id', friendId).single(),
       ])
+      if (token !== request.current) return
       if (profileError && chatMode !== 'archive') throw profileError
       if (chatMode === 'removed') {
         navigate('/friends', { replace: true })
@@ -158,9 +189,11 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
 
       if (chatMode === 'archive') {
         const history = await readArchivedChat(friendId)
+        if (token !== request.current) return
         const { pendingMap, confirmedMap } = bucketPaymentRecords(history.flatMap(t => t.payments))
         setPendingByTxn(pendingMap)
         setConfirmedByTxn(confirmedMap)
+        rememberPosition()
         setTransactions(history)
         setBalances([])
         setHasMore(false)
@@ -170,15 +203,20 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
         return
       }
 
-      const [txns, totals, latest] = await Promise.all([
-        listTransactionsWithFriend(friendId, 0, 50, openOnly),
+      const limit = pageSize.current
+      const [pages, totals, latest, pendingResult] = await Promise.all([
+        Promise.all(Array.from({ length: limit / 50 }, (_, page) =>
+          listTransactionsWithFriend(friendId, page * 50, 50, openOnly))),
         listFriendBalances(),
         manageFriendDues(friendId, 'latest').catch(() => null),
+        // Check the entire ledger, including expenses outside the current page.
+        supabase.from('friend_transactions').select('id,payment_records!inner(id)')
+          .or(`and(payer_id.eq.${user?.id},payee_id.eq.${friendId}),and(payer_id.eq.${friendId},payee_id.eq.${user?.id})`)
+          .in('status', ['pending', 'partially_paid'])
+          .eq('payment_records.confirmed', false).eq('payment_records.rejected', false).limit(1),
       ])
-      setAdjustment(latest)
-      setBalances(totals.filter((row) => row.friend_id === friendId))
-      setTransactions(txns)
-      setHasMore(txns.length === 50)
+      if (token !== request.current) return
+      const txns = Array.from(new Map(pages.flat().map(t => [t.id, t])).values())
 
       let target = null
       if (!openOnly && targetId && /^[0-9a-f-]{36}$/i.test(targetId) && user && !txns.some((t) => t.id === targetId)) {
@@ -191,28 +229,79 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
         if (targetError) throw targetError
         target = data
       }
+      const visible = target ? [...txns, target] : txns
+      const ids = visible.filter((t) => t.status !== 'pending_acceptance').map((t) => t.id)
+      const chunks = await Promise.all(Array.from({ length: Math.ceil(ids.length / 50) }, (_, i) =>
+        getTransactionPaymentRecords(ids.slice(i * 50, i * 50 + 50))))
+      if (token !== request.current) return
+      const { pendingMap, confirmedMap } = bucketPaymentRecords(chunks.flat())
+      if (pendingResult.error) throw pendingResult.error
+      setPaymentPending(Boolean(pendingResult.data?.length))
+      setAdjustment(latest)
+      setBalances(totals.filter((row) => row.friend_id === friendId))
+      rememberPosition()
+      setTransactions(txns)
+      setHasMore(pages.at(-1)?.length === 50)
       setLinkedTransaction(target)
       if (!openOnly && targetId && !target && !txns.some((t) => t.id === targetId)) {
         setActionError('The linked transaction is unavailable or has been removed.')
       }
-      const visible = target ? [...txns, target] : txns
-      const ids = visible.filter((t) => t.status !== 'pending_acceptance').map((t) => t.id)
-      const records = await getTransactionPaymentRecords(ids)
-      const { pendingMap, confirmedMap } = bucketPaymentRecords(records)
       setPendingByTxn(pendingMap)
       setConfirmedByTxn(confirmedMap)
     } catch (err) {
-      setError(errorMessage(err, 'Could not load friend details'))
+      if (token !== request.current) return
+      if (older) {
+        pageSize.current -= 50
+        setActionError(errorMessage(err, 'Could not load older entries'))
+      } else setError(errorMessage(err, 'Could not load friend details'))
     } finally {
-      setLoading(false)
+      if (token === request.current) {
+        setLoadingMore(false)
+        setLoading(false)
+      }
     }
-  }, [friendId, targetId, user, openOnly, archiveRequested, navigate])
+  }, [friendId, targetId, user, openOnly, archiveRequested, navigate, rememberPosition])
 
-  useEffect(() => {
-    if (!loading && !openOnly && targetId) {
-      document.getElementById(`transaction-${targetId}`)?.scrollIntoView({ block: 'center' })
+  const trackPosition = useCallback(() => {
+    const pane = timeline.current
+    if (!pane) return
+    const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop
+    followLatest.current = distance < 36
+    setShowLatest(distance > 72)
+  }, [])
+
+  const jumpToLatest = useCallback(() => {
+    const pane = timeline.current
+    if (!pane) return
+    pane.scrollTop = pane.scrollHeight
+    trackPosition()
+  }, [trackPosition])
+
+  useLayoutEffect(() => {
+    const pane = timeline.current
+    if (!pane || loading) return
+    if (!targetId) focusedTarget.current = null
+    const target = !openOnly && targetId ? document.getElementById(`transaction-${targetId}`) : null
+    if (target && focusedTarget.current !== targetId) {
+      focusedTarget.current = targetId
+      target.scrollIntoView({ block: 'center' })
+      trackPosition()
+    } else if (followLatest.current) jumpToLatest()
+    else if (reading.current) {
+      const item = document.getElementById(reading.current.id)
+      if (item) pane.scrollTop += item.getBoundingClientRect().top - pane.getBoundingClientRect().top - reading.current.top
+      trackPosition()
     }
-  }, [loading, targetId, transactions, linkedTransaction, openOnly])
+    reading.current = null
+    // Keep the newest bubble visible as details expand or the keyboard resizes.
+    const observer = new ResizeObserver(() => {
+      if (followLatest.current) jumpToLatest()
+      else trackPosition()
+    })
+    observer.observe(pane)
+    if (pane.firstElementChild) observer.observe(pane.firstElementChild)
+    return () => observer.disconnect()
+  }, [loading, targetId, transactions, openOnly, jumpToLatest, trackPosition])
 
   useEffect(() => {
     if (!showFullImage) return
@@ -223,23 +312,11 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [showFullImage])
 
-  const loadMore = async () => {
-    if (!friendId || loadingMore) return
+  const loadMore = () => {
+    if (loadingMore) return
+    pageSize.current += 50
     setLoadingMore(true)
-    try {
-      const next = await listTransactionsWithFriend(friendId, transactions.length, 50, openOnly)
-      const ids = next.filter((t) => t.status !== 'pending_acceptance').map((t) => t.id)
-      const records = await getTransactionPaymentRecords(ids)
-      const { pendingMap, confirmedMap } = bucketPaymentRecords(records)
-      setTransactions((current) => [...current, ...next])
-      setPendingByTxn((current) => ({ ...current, ...pendingMap }))
-      setConfirmedByTxn((current) => ({ ...current, ...confirmedMap }))
-      setHasMore(next.length === 50)
-    } catch (err) {
-      setActionError(errorMessage(err, 'Could not load more transactions'))
-    } finally {
-      setLoadingMore(false)
-    }
+    void loadData(true)
   }
 
   useEffect(() => {
@@ -269,6 +346,11 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
     sum + (row.direction === 'receive' ? 1 : -1) * Math.round(Number(row.amount) * 100), 0) / 100
 
   const changeView = (onlyOpen: boolean) => {
+    pageSize.current = 50
+    followLatest.current = true
+    focusedTarget.current = null
+    setShowLatest(false)
+    reading.current = null
     setLoading(true)
     setOpenOnly(onlyOpen)
     setEditingId(null)
@@ -279,8 +361,16 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
   const visibleTransactions = linkedTransaction && !transactions.some((t) => t.id === linkedTransaction.id)
     ? [...transactions, linkedTransaction] : transactions
 
-  const groupedByDate = visibleTransactions.reduce((groups: Record<string, any[]>, t) => {
-    const dateKey = new Date(t.created_at).toLocaleDateString('en-IN', {
+  const ordered = visibleTransactions.map(t => {
+    const activity = [t.created_at, t.updated_at,
+      ...(pendingByTxn[t.id] ?? []).map(p => p.marked_paid_at),
+      ...(confirmedByTxn[t.id] ?? []).map(p => p.confirmed_at ?? p.marked_paid_at)]
+      .filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0]
+    return { ...t, activity }
+  }).sort((a, b) => Date.parse(a.activity) - Date.parse(b.activity) || a.id.localeCompare(b.id))
+
+  const groupedByDate = ordered.reduce((groups: Record<string, any[]>, t) => {
+    const dateKey = new Date(t.activity).toLocaleDateString('en-IN', {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
@@ -449,8 +539,16 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
           <Avatar name={friend.full_name} size="lg" />
         )}
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold leading-tight truncate">{friend.full_name}</h1>
-          <p className="text-xs sm:text-sm text-text-muted truncate">{friend.email}</p>
+          <h1 title={friend.email} className="text-xl font-bold leading-tight truncate">{friend.full_name}</h1>
+          <p className="thread-due" aria-label="Net balance" aria-live="polite">
+            {archived ? 'Archived chat' : netBalance === 0 ? (
+              <><CheckCircle2 size={15} /> {balances.length ? 'Net balance ₹0' : 'All settled'}</>
+            ) : netBalance > 0 ? (
+              <span className="text-receive"><ArrowDownLeft size={16} /> Owes you <strong>₹{formatAmount(netBalance)}</strong></span>
+            ) : (
+              <span className="text-owe"><ArrowUpRight size={16} /> You owe <strong>₹{formatAmount(-netBalance)}</strong></span>
+            )}
+          </p>
         </div>
         <details className="thread-options"
           onBlur={(event) => {
@@ -462,10 +560,10 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
           <summary className="icon-button" aria-label="Transaction options"><EllipsisVertical /></summary>
           <div onClick={(event) => { event.currentTarget.closest('details')!.open = false }}>
             <button onClick={() => {
-              setToggledIds(new Set(openOnly ? [] : visibleTransactions.map((t) => t.id)))
+              setToggledIds(new Set(visibleTransactions.map((t) => t.id)))
             }}>Expand all</button>
             <button onClick={() => {
-              setToggledIds(new Set(openOnly ? visibleTransactions.map((t) => t.id) : []))
+              setToggledIds(new Set())
             }}>Collapse all</button>
             {mode === 'active' && <>
               <button className="border-t border-border" onClick={() => requestDeletion('clear_settled')}>
@@ -480,6 +578,9 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
                 <Trash2 size={16} aria-hidden="true" /> Remove chat
               </button>
             )}
+            <p className="border-t border-border px-3 py-2 text-xs text-text-muted">
+              Settled entries are deleted for both friends after 30 days. Unpaid and pending entries stay.
+            </p>
           </div>
         </details>
       </header>
@@ -518,27 +619,17 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
       {archived ? (
         <StatusMessage tone="info">Archived chat · Read-only. You can remove this copy from the three-dot menu.</StatusMessage>
       ) : (
-      <section className="hk-card dashboard-balance thread-balance" aria-label="Net balance">
-        <div className="min-w-0">
-          <p className="dashboard-balance-title">
-            {netBalance < 0 ? <ArrowUpRight size={18} className="text-owe" aria-hidden="true" />
-              : netBalance > 0 ? <ArrowDownLeft size={18} className="text-receive" aria-hidden="true" />
-              : <CheckCircle2 size={18} className="text-receive" aria-hidden="true" />}
-            {netBalance < 0 ? `You owe ${friendFirstName}` : netBalance > 0
-              ? `${friendFirstName} owes you` : balances.length ? 'Net balance' : 'All settled'}
-          </p>
-          <strong className={`balance-value block ${netBalance < 0 ? 'text-owe' : netBalance > 0 ? 'text-receive' : ''}`}>
-            &#8377;{formatAmount(Math.abs(netBalance))}
-          </strong>
-        </div>
+      <section className="thread-tools" aria-label="Ledger actions">
         {(openOnly || balances.length > 0) && (
           <Button size="sm" variant="secondary" onClick={() => changeView(!openOnly)}>
-            {openOnly ? 'Show all' : 'View open'}
+            {openOnly ? 'Show all' : 'Show unpaid'}
           </Button>
         )}
         {friendId && (balances.length > 0 || adjustment) && (
           <BalancePayment
-            key={friendId + '/' + netBalance}
+            key={friendId + '/' + netBalance + '/' + paymentPending}
+            pending={paymentPending}
+            upiFriend={friend.upi_id || friend.phone ? friend : undefined}
             balance={netBalance}
             friend={friendFirstName}
             hasOpposingDues={balances.some(b => b.direction === 'pay') && balances.some(b => b.direction === 'receive')}
@@ -551,18 +642,27 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
         )}
       </section>
       )}
-      {openOnly && <p className="mb-5 text-sm text-text-muted">Balance payments reduce the newest unpaid expenses first.</p>}
+      <div className="thread-window">
+      <div className="thread-scroll" ref={timeline} onScroll={trackPosition} role="region" aria-label="Payment history" tabIndex={0}>
+      <div className="thread-messages">
+      {hasMore && (
+        <div className="thread-older">
+          <Button variant="secondary" size="sm" onClick={loadMore} loading={loadingMore}>
+            {loadingMore ? 'Loading…' : 'Load older entries'}
+          </Button>
+        </div>
+      )}
 
       {/* Conversational Split Timeline */}
       {visibleTransactions.length === 0 ? (
         <Card className="p-2 mb-6">
-          <EmptyState icon={Receipt} title={openOnly ? 'No open expenses' : 'No transactions yet'} subtitle={openOnly ? 'Show all to see your history' : 'Add one to start tracking with this friend'} />
+          <EmptyState icon={Receipt} title={openOnly ? 'No unpaid expenses' : 'No transactions yet'} subtitle={openOnly ? 'Show all to see your history' : 'Add one to start tracking with this friend'} />
         </Card>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {Object.entries(groupedByDate).map(([dateLabel, txnsOnDate]) => (
-            <section key={dateLabel} aria-label={dateLabel} className="space-y-5">
-              <div className="thread-date">{dateLabel}</div>
+            <section key={dateLabel} aria-label={dateLabel} className="space-y-3">
+              <div className="thread-date"><span>{dateLabel}</span></div>
 
               <div className="flex flex-col gap-2.5">
                 {txnsOnDate.map((t) => {
@@ -577,14 +677,11 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
                   const isDisputed = t.status === 'disputed'
                   const totalAmount = Number(t.amount || 0)
                   const remainingAmount = Number(t.remaining_amount || 0)
-                  const paidAmount = Math.max(0, Number((totalAmount - remainingAmount).toFixed(2)))
                   const offset = Number(t.offset_amount || 0)
-                  const cash = Math.max(0, Number((paidAmount - offset).toFixed(2)))
-                  const paymentLabel = `Paid by ${iAmPayee ? 'you' : friendFirstName}`
-                  const metadata = [t.category, formatTime(t.created_at)].filter(Boolean).join(' · ')
                   const creatorLabel = iCreatedIt ? 'Added by you' : `Added by ${friendFirstName}`
-                  const lastConfirmedAt = confirmed[0]?.confirmed_at || confirmed[0]?.marked_paid_at || t.updated_at
-                  const isExpanded = (openOnly !== toggledIds.has(t.id)) || editingId === t.id
+                  const metadata = [creatorLabel, t.category, formatShortDate(t.created_at), formatTime(t.created_at)].filter(Boolean).join(' · ')
+                  const waiting = t.status === 'pending_acceptance' || pending.length > 0
+                  const isExpanded = toggledIds.has(t.id) || editingId === t.id
 
                   return (
                     <div
@@ -601,38 +698,42 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
                         >
                           <span className="min-w-0">
                             <span className={isExpanded ? 'block' : 'block truncate'}>{t.reason || 'No reason'}</span>
-                            <small className="block truncate">
-                              {needsAction && <span className="inline-block size-2 mr-1 rounded-full bg-accent" aria-label="Action needed" />}
-                              {creatorLabel}
-                            </small>
                           </span>
                           <span className="thread-amount">
-                            <span className={isSettled ? 'text-text' : iAmPayee ? 'text-owe' : 'text-receive'}>
+                            {isSettled ? <CheckCircle2 size={15} className="text-receive" aria-label="Settled" />
+                              : needsAction || isDisputed
+                                ? <CircleAlert size={16} className="text-pending" aria-label={isDisputed ? 'Disputed' : 'Action needed'} />
+                                : waiting
+                                  ? <Clock3 size={15} className="text-pending" aria-label="Waiting for confirmation" />
+                                  : iAmPayee
+                                    ? <ArrowUpRight size={15} className="text-owe" aria-label="You owe" />
+                                    : <ArrowDownLeft size={15} className="text-receive" aria-label="Owed to you" />}
+                            <span className={isSettled || waiting || isDisputed ? 'text-text' : iAmPayee ? 'text-owe' : 'text-receive'}>
                               &#8377;{formatAmount(isSettled ? totalAmount : remainingAmount)}
                             </span>
-                            {isSettled && !isExpanded && <small><CheckCircle2 size={16} /> Settled</small>}
-                            {isSettled && isExpanded && <span className="block text-[11px] font-medium text-text-muted">{metadata}</span>}
                           </span>
                           <ChevronDown size={19} aria-hidden="true"
                             className={`text-text-muted transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                         </button>
 
-                        {offset > 0 && (
-                          <p className="mt-1 text-xs text-text-muted">
-                            ₹{formatAmount(offset)} automatically settled from outstanding dues
-                          </p>
-                        )}
-                        {/* Expanded Details & Updates */}
-                        {isExpanded && isSettled && (offset === 0 || cash > 0) && (
-                          <p className="mt-2 flex items-center gap-1.5 border-t border-border/80 pt-2 text-xs font-medium text-receive">
-                            <CheckCircle2 size={14} aria-hidden="true" />
-                            <span className="shrink-0">Settled ·</span>
-                            <span className="truncate" title={paymentLabel}>{offset > 0 ? '₹' + formatAmount(cash) + ' paid' : paymentLabel}</span>
-                            {lastConfirmedAt && <span className="shrink-0">· {formatShortDate(lastConfirmedAt)}</span>}
-                          </p>
+                        {isExpanded && (
+                          <div className="thread-details">
+                            <p className="text-text-muted">{metadata}</p>
+                            {isSettled && <p className="font-semibold text-receive">Settled</p>}
+                            {offset > 0 && <p>₹{formatAmount(offset)} adjusted against outstanding dues</p>}
+                            {confirmed.map((payment) => {
+                              const when = payment.confirmed_at || payment.marked_paid_at
+                              return (
+                                <div key={payment.id} className="thread-payment">
+                                  <span>{iAmPayee ? 'You paid' : 'Received'} ₹{formatAmount(payment.amount)}</span>
+                                  {when && <time dateTime={when}>{formatShortDate(when)} · {formatTime(when)}</time>}
+                                </div>
+                              )
+                            })}
+                          </div>
                         )}
                         {isExpanded && !isSettled && (
-                          <div className="mt-2.5 pt-2.5 border-t border-border/80 space-y-2.5">
+                          <div className="mt-2 space-y-2.5">
                             <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
                               <Badge tone={isDisputed ? 'error' : 'pending'}>
                                 {archived ? `${iAmPayee ? 'You owed ' + friendFirstName : friendFirstName + ' owed you'} · ${t.status.replaceAll('_', ' ')}`
@@ -648,16 +749,7 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
                                         ? `You need to pay ${friendFirstName}`
                                         : `${friendFirstName} needs to pay you`}
                               </Badge>
-                              <span className="text-[11px] text-text-muted tabular-nums">
-                                {metadata}
-                              </span>
                             </div>
-
-                            {confirmed.length > 0 && (
-                              <p className="text-xs text-text-muted">
-                                {confirmed.length} confirmed payment{confirmed.length === 1 ? '' : 's'} · ₹{formatAmount(cash)} paid
-                              </p>
-                            )}
 
                             {/* Incoming request needing accept/reject */}
                             {!archived && needsMyAcceptance && (
@@ -787,13 +879,17 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
             </section>
           ))}
 
-          {hasMore && (
-            <Button variant="secondary" onClick={loadMore} loading={loadingMore} className="w-full">
-              {loadingMore ? 'Loading...' : 'Load more'}
-            </Button>
-          )}
         </div>
       )}
+
+      </div>
+      </div>
+      {showLatest && (
+        <button type="button" className="thread-latest" aria-label="Jump to latest payment" onClick={jumpToLatest}>
+          <ArrowDown size={20} aria-hidden="true" />
+        </button>
+      )}
+      </div>
 
       {!archived && <footer className="thread-actions">
         <CalculatorButton />
@@ -809,8 +905,7 @@ function FriendChat({ friendId, archiveRequested }: { friendId: string; archiveR
           friend={friend}
           amount={upiModalState.amount}
           reason={upiModalState.reason}
-          transactionId={upiModalState.transactionId}
-          onMarkPaid={handleMarkPaid}
+          onMarkPaid={() => handleMarkPaid(upiModalState.transactionId, upiModalState.amount)}
         />
       )}
 

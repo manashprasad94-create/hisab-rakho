@@ -29,8 +29,7 @@ interface UpiPaymentModalProps {
   }
   amount: number
   reason?: string
-  transactionId?: string
-  onMarkPaid?: (transactionId: string, amount: number) => void
+  onMarkPaid?: () => void
 }
 
 export default function UpiPaymentModal({
@@ -39,7 +38,6 @@ export default function UpiPaymentModal({
   friend,
   amount,
   reason,
-  transactionId,
   onMarkPaid,
 }: UpiPaymentModalProps) {
   const [copiedField, setCopiedField] = useState<string | null>(null)
@@ -94,8 +92,8 @@ export default function UpiPaymentModal({
   }
 
   const handleMarkAsPaidClick = () => {
-    if (transactionId && onMarkPaid) {
-      onMarkPaid(transactionId, amount)
+    if (onMarkPaid) {
+      onMarkPaid()
     }
     onClose()
   }
@@ -276,7 +274,7 @@ export default function UpiPaymentModal({
           >
             Close
           </Button>
-          {transactionId && onMarkPaid && (
+          {onMarkPaid && (
             <Button
               type="button"
               onClick={handleMarkAsPaidClick}

@@ -189,7 +189,9 @@ export async function listTransactionsWithFriend(friendId: string, offset = 0, l
     .or(
       `and(payer_id.eq.${userId},payee_id.eq.${friendId}),and(payer_id.eq.${friendId},payee_id.eq.${userId})`
     )
+    .order('updated_at', { ascending: false, nullsFirst: false })
     .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
     .range(offset, offset + limit - 1)
   if (openOnly) query.in('status', ['pending', 'partially_paid'])
   const { data, error } = await query

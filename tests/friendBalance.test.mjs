@@ -48,6 +48,17 @@ test('friend balances, offsets and payments', async () => {
  await accept(later)
  assert.equal((await read(later)).due,100)
  await clear()
+ const fullFirst=await add(a,b,80.25),fullSecond=await add(a,b,150)
+ await login(b)
+ await balance(a,230.25,-230.25)
+ await assert.rejects(balance(a,230.25,-230.25))
+ assert.equal((await read(fullFirst)).due,80.25)
+ assert.equal((await read(fullSecond)).due,150)
+ await login(a)
+ await db.exec('select confirm_friend_payment(id) from payment_records where not confirmed')
+ assert.equal((await read(fullFirst)).due,0)
+ assert.equal((await read(fullSecond)).due,0)
+ await clear()
  const old=await add(a,b,80),latest=await add(a,b,150)
  await balance(b,170.25,230)
  assert.equal((await read(latest)).due,0)
@@ -99,5 +110,31 @@ test('friend balances, offsets and payments', async () => {
  assert.equal(await manage(b,'latest'),null)
  await assert.rejects(manage(b,'undo',null,again.id))
  assert.equal((await read(first)).due,0)
+ // Legacy rows predate the settlement trigger.
+ await clear()
+ await db.exec(`
+   create table friend_chat_archives(history jsonb);
+   insert into friend_transactions(status,remaining_amount,updated_at)
+   select s,d,now()-interval '31 days' from (values
+     ('settled',0), ('settled',0), ('pending',10), ('pending_acceptance',5),
+     ('partially_paid',4), ('settled',0), ('settled',2)) v(s,d);
+   insert into payment_records(transaction_id,confirmed,confirmed_at)
+     select id, n=1, case when n=1 then now() end from
+       (select id,row_number() over () n from friend_transactions where status='settled' and remaining_amount=0) t
+       where n<=2;
+   insert into friend_chat_archives select jsonb_agg(to_jsonb(t) || jsonb_build_object('payments',
+     coalesce((select jsonb_agg(to_jsonb(p)) from payment_records p where p.transaction_id=t.id),'[]')))
+     from friend_transactions t;
+ `)
+ await db.exec(sql('20261220000000_friend_chat_retention').split('create extension if not exists pg_cron')[0])
+ await db.exec(`
+   insert into friend_transactions(status,remaining_amount,updated_at) values ('settled',0,now()-interval '60 days');
+   select expire_friend_chat_history();
+   select expire_friend_chat_history();
+ `)
+ assert.equal((await one('select count(*)::int n from friend_transactions')).n,7)
+ assert.equal((await one('select count(*)::int n from payment_records')).n,2)
+ assert.equal((await one('select jsonb_array_length(history) n from friend_chat_archives')).n,6)
+ assert.equal((await one('select count(*)::int n from friend_transactions where settled_at is not null')).n,1)
  } finally {await db.close()}
 })
