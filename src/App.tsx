@@ -1,8 +1,10 @@
 import AppNavigation from './components/AppNavigation'
+import { mobileTabPaths } from './lib/navigation'
 import PageHeader from './components/PageHeader'
 import StatusMessage from './components/StatusMessage'
 import LoadingState from './components/LoadingState'
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
+import type { TouchEvent } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation, Link } from 'react-router-dom'
 import { getFriendBalanceTotals } from './lib/transactions'
 import { registerPushNotifications } from './lib/firebase'
@@ -99,9 +101,59 @@ function GlobalCalculator() {
 
 function RouteFrame({ children }: { children: React.ReactNode }) {
   const { user } = useAuthStore()
-  const { pathname } = useLocation()
+  const { key, pathname } = useLocation()
+  const navigate = useNavigate()
+  const gesture = useRef<{ id: number; x: number; y: number; routeKey: string } | null>(null)
+  const tabIndex = mobileTabPaths.indexOf(pathname)
+  const canSwipe = Boolean(user) && tabIndex >= 0
   const publicRoute = ["/", "/login", "/signup", "/forgot-password", "/reset-password", "/admin"].includes(pathname)
-  return <main id="main-content" tabIndex={-1} className={user && !publicRoute ? "app-workspace" : "public-workspace"}>{children}</main>
+
+  function cancelSwipe() {
+    gesture.current = null
+  }
+
+  function startSwipe(event: TouchEvent<HTMLElement>) {
+    cancelSwipe()
+    if (!canSwipe || event.touches.length !== 1 || !(event.target instanceof Element)) return
+    if (!event.currentTarget.contains(event.target)) return
+    if (event.target.closest('input, textarea, select, [contenteditable], [role="slider"], [role="dialog"], dialog')) return
+
+    const { identifier, clientX, clientY } = event.touches[0]
+
+    // Leave the screen edges available for system and browser navigation.
+    if (clientX < 24 || clientX > window.innerWidth - 24) return
+    gesture.current = { id: identifier, x: clientX, y: clientY, routeKey: key }
+  }
+
+  function finishSwipe(event: TouchEvent<HTMLElement>) {
+    const start = gesture.current
+    cancelSwipe()
+    if (!canSwipe || !start || start.routeKey !== key || event.touches.length !== 0) return
+    if (window.getSelection()?.type === 'Range') return
+
+    const touch = event.changedTouches[0]
+    if (!touch || touch.identifier !== start.id) return
+    const dx = touch.clientX - start.x
+    const dy = touch.clientY - start.y
+    if (Math.abs(dx) < 56 || Math.abs(dx) < 1.5 * Math.abs(dy)) return
+
+    const nextTab = mobileTabPaths[tabIndex + (dx < 0 ? 1 : -1)]
+    if (nextTab) navigate(nextTab)
+  }
+
+  return (
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className={user && !publicRoute ? 'app-workspace' : 'public-workspace'}
+      data-swipe-tabs={canSwipe || undefined}
+      onTouchStart={startSwipe}
+      onTouchEnd={finishSwipe}
+      onTouchCancel={cancelSwipe}
+    >
+      {children}
+    </main>
+  )
 }
 
 

@@ -1,17 +1,8 @@
 import { Link, useLocation } from 'react-router-dom'
-import { Bell, Home, IndianRupee, PiggyBank, StickyNote, User, Users, Wallet } from 'lucide-react'
+import { IndianRupee } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
+import { destinations } from '../lib/navigation'
 import Avatar from './Avatar'
-
-const destinations = [
-  { path: '/dashboard', label: 'Home', icon: Home, matches: ['/dashboard', '/balance/'] },
-  { path: '/friends', label: 'Friends', icon: Users, matches: ['/friends', '/add-transaction'] },
-  { path: '/expenses', label: 'Expenses', icon: Wallet, matches: ['/expenses', '/add-expense'] },
-  { path: '/group-funds', label: 'Group funds', icon: PiggyBank, matches: ['/group-funds', '/group-fund/'], desktop: true },
-  { path: '/personal-notes', label: 'Personal notes', icon: StickyNote, matches: ['/personal-notes'], desktop: true },
-  { path: '/updates', label: 'Updates', icon: Bell, matches: ['/updates'], desktop: true },
-  { path: '/profile', label: 'Profile', icon: User, matches: ['/profile'] },
-]
 
 export default function AppNavigation() {
   const { user, profile } = useAuthStore()
